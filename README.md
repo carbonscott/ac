@@ -17,7 +17,7 @@ mytool> theme
               └──────────────────────────────────────────┘
 ```
 
-**[See how it works: an interactive mock-up](https://carbonscott.github.io/ac/)**
+**[See how it works: an interactive mock-up](https://carbonscott.github.io/ac/mockups/anywhere-autocomplete/)** · **[Proof that it works, end to end](https://carbonscott.github.io/ac/proofs/2026-12-06-end-to-end/)**
 
 ## Install
 
@@ -164,7 +164,8 @@ tmux through a second tmux, so keys arrive as if typed, and checks the popup in
 a throwaway Python CLI (`test/mytool.py`) and in bash, Vim's menu in Vim and
 Neovim, Normal mode, a split pane, the bottom of the screen, and
 `shell/ac.bash` without tmux. CI runs it all on Ubuntu, and on macOS under
-its own bash 3.2.
+its own bash 3.2. `proof/end-to-end/` records the take behind the
+[proof page](https://carbonscott.github.io/ac/proofs/).
 
 ## Uninstall
 
