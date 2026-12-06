@@ -145,11 +145,11 @@ key").
 
 | | Needs | Tested with | For |
 |---|---|---|---|
-| bash | 3.2+ | 3.2 (macOS), 5.2 | `ac` and `ac-popup` |
-| tmux | 3.2+ (`display-popup`) | 3.4, and Homebrew's on macOS | Alt-/ outside Vim |
-| fzf | | 0.44, 0.74 | the menu when there are several matches |
-| Vim / Neovim | Vim 8 lambdas | Vim 9.1, Neovim 0.9 | the editor plugin |
-| bash | 4.0+ (`READLINE_LINE`) | 5.2 | only `shell/ac.bash`, for bash outside tmux |
+| bash | 3.2+ | 3.2 (macOS), 5.2, 5.3 | `ac` and `ac-popup` |
+| tmux | 3.2+ (`display-popup`) | 3.4, 3.6, 3.8 (macOS) | Alt-/ outside Vim |
+| fzf | | 0.67, 0.74, 0.75 | the menu when there are several matches |
+| Vim / Neovim | Vim 8 lambdas | Vim 9.1, Neovim 0.9, 0.11, 0.12 | the editor plugin |
+| bash | 4.0+ (`READLINE_LINE`) | 5.2, 5.3 | only `shell/ac.bash`, for bash outside tmux |
 
 ## Tests
 

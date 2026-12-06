@@ -164,8 +164,10 @@ key Enter; typ 'echo "got:$TERM_THEME"'; key Enter
 until_has pane 'got:sonoran-dusk' t:plain && ok "ac.bash: one match, no tmux binding" || not_ok "ac.bash: one match, no tmux binding" "$(pane t:plain | grep -v '^ *$' | tail -3)"
 typ 'export TERM_THEME=s'; until_line t:plain '$ export TERM_THEME=s'
 key M-/
-until_line t:plain "> s" && until_has screen "sunlit-parchment" && ok "ac.bash: several matches open fzf under the prompt" || not_ok "ac.bash: several matches open fzf under the prompt" "$(screen | tail -8)"
-typ 'ilver-point-l'; until_line t:plain '> silver-point-l'; key Enter; until_line t:plain '$ export TERM_THEME=silver-point-light'
+until_has screen "sunlit-parchment" && ok "ac.bash: several matches open fzf" || not_ok "ac.bash: several matches open fzf" "$(screen | grep -v '^ *$' | tail -8)"
+# bash clears its line before a bind -x command; fzf's prompt must show it
+until_line t:plain 'export TERM_THEME=s' && screen | grep -q '^export TERM_THEME=s *$' && ok "ac.bash: the line being completed stays in view" || not_ok "ac.bash: the line being completed stays in view" "$(screen | grep -v '^ *$' | tail -8)"
+typ 'ilver-point-l'; until_line t:plain 'export TERM_THEME=silver-point-l'; key Enter; until_line t:plain '$ export TERM_THEME=silver-point-light'
 key Enter; typ 'echo "got:$TERM_THEME"'; key Enter
 until_has pane 'got:silver-point-light' t:plain && ok "ac.bash: the pick lands in the line" || not_ok "ac.bash: the pick lands in the line" "$(pane t:plain | grep -v '^ *$' | tail -3)"
 IN run-shell "$ROOT/ac.tmux"

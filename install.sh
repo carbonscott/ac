@@ -26,8 +26,10 @@ for arg; do
 done
 
 problems=0
-say()  { printf '  %s\n' "$1"; }
-warn() { printf '  ! %s\n' "$1" >&2; problems=$((problems + 1)); }
+# Paths under the home folder are shown as ~/...
+short() { local s=$1 t='~'; [ "${#HOME}" -gt 1 ] && s=${s//"$HOME"\//$t/}; printf '%s' "$s"; }
+say()  { printf '  %s\n' "$(short "$1")"; }
+warn() { printf '  ! %s\n' "$(short "$1")" >&2; problems=$((problems + 1)); }
 at_least() { awk -v a="$1" -v b="$2" 'BEGIN { split(a, x, "."); split(b, y, "."); exit !(x[1] > y[1] || (x[1] == y[1] && x[2] + 0 >= y[2] + 0)) }'; }
 link() { # target link-path label
     if [ -L "$2" ] && [ "$(readlink "$2")" = "$1" ]; then
@@ -69,7 +71,7 @@ store=$("$root/bin/ac" path)
 if [ -f "$store/rules" ]; then
     say "store already at $store"
 else
-    "$root/bin/ac" init $example | sed 's/^/  /'
+    "$root/bin/ac" init $example | while IFS= read -r line; do say "$line"; done
 fi
 
 echo
@@ -103,7 +105,10 @@ fi
 
 echo
 echo "bash outside tmux (optional)"
-say "add to ~/.bashrc:  source '$root/shell/ac.bash'"
+case $root in
+    *[[:space:]\'\"]*) say "add to ~/.bashrc:  source '$root/shell/ac.bash'" ;;
+    *) say "add to ~/.bashrc:  source $root/shell/ac.bash" ;;
+esac
 
 echo
 if [ $problems -eq 0 ]; then
