@@ -82,7 +82,7 @@ elif [ -f "$TMUX_CONF" ] && grep -qF "$root/ac.tmux" "$TMUX_CONF"; then
     say "already in $TMUX_CONF"
 else
     printf "\n# ac: Alt-/ completes the word before the cursor (github.com/carbonscott/ac)\nrun-shell '%s/ac.tmux'\n" "$root" >> "$TMUX_CONF" &&
-        say "added run-shell '$root/ac.tmux' to $TMUX_CONF"
+        say "added a run-shell line for $root/ac.tmux to $TMUX_CONF"
     say "running servers need: tmux source-file $TMUX_CONF"
 fi
 
