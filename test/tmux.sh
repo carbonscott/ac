@@ -122,12 +122,12 @@ IN select-window -t t:tool
 typ 'theme merino'; until_line t:tool 'mytool> theme merino'
 key M-/; until_has screen "merino-dark"; typ dark; until_has screen "> merinodark"; key Enter; until_gone "┌"
 until_line t:tool "mytool> theme merino-dark" && ok "a pick whose rest starts with - is typed" || not_ok "a pick whose rest starts with - is typed" "$(cur t:tool)"
-key Enter
+key Enter; until_line t:tool 'mytool>'          # its prompt first, or the keys echo before it
 typ 'stamp: ;;da'; until_line t:tool 'mytool> stamp: ;;da'
 key M-/
 until_line t:tool "mytool> stamp: date '+%Y-%m-%d %H:%M:%S %Z'" && ok "trigger, one match of one line: put in at once, ;; and all replaced" || not_ok "trigger, one match of one line: put in at once, ;; and all replaced" "$(cur t:tool)"
 screen | grep -qF "┌" && not_ok "...with no popup" || ok "...with no popup"
-key Enter
+key Enter; until_line t:tool 'mytool>'
 typ ';;lo'; until_line t:tool 'mytool> ;;lo'
 key M-/
 until_has screen "Duis aute irure" && ok "one match of several lines opens the popup, with a preview" || not_ok "one match of several lines opens the popup, with a preview" "$(screen | grep -v '^ *$' | tail -8)"
@@ -137,6 +137,7 @@ until_has pane "laborum." t:tool
 until_has pane "received: 'Lorem" t:tool; sleep 0.3
 check "a program not on the paste list gets the text joined into one line" "$lorem1" "$(cat "$MYTOOL_LOG")"
 check "...as one input, not seven" 1 "$(wc -l < "$MYTOOL_LOG" | tr -d ' ')"
+until_line t:tool 'mytool>'
 typ ';;'; until_line t:tool 'mytool> ;;'
 key M-/; until_has screen "bash-script"
 has "the trigger alone lists every snippet" "date-stamp" "$(screen)"
