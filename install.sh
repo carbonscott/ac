@@ -3,7 +3,7 @@
 #
 #   ./install.sh [--example] [--no-tmux] [--no-vim]
 #
-#   --example    start a new store with the example lists (themes, bg)
+#   --example    start a new store with the example lists (themes, bg, text-snippets)
 #   --no-tmux    do not add the run-shell line to tmux.conf
 #   --no-vim     do not link the Vim/Neovim plugin
 #
@@ -112,7 +112,7 @@ esac
 
 echo
 if [ $problems -eq 0 ]; then
-    echo "Done. In tmux or Vim, type TERM_THEME= and press Alt-/ (with the example lists)."
+    echo "Done. In tmux or Vim, type TERM_THEME= or ;; and press Alt-/ (with the example lists)."
 else
     echo "Finished with $problems problem(s) noted above."
 fi

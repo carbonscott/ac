@@ -4,12 +4,17 @@
 #
 # The store is a folder of plain text, by default ~/.config/ac:
 #   rules           one rule per line, "LIST CONTEXT": the first CONTEXT that
-#                   matches the text just before the word picks the list
-#   lists/NAME.tsv  one word per line: word <TAB> colour <TAB> note
-# You never need to edit these by hand: ac add, ac rm and ac rule do it.
+#                   matches the text just before the word picks the list.
+#                   "LIST:trigger TEXT" offers LIST when the word starts with
+#                   TEXT, and the pick replaces TEXT too.
+#   lists/NAME.tsv  a file list, one entry per line: name <TAB> colour <TAB> note
+#   lists/NAME/     a folder list, one file per entry: the file name less its
+#                   extension is the entry's name, the file holds its text,
+#                   and the first line is its note
+# You never need to edit these by hand: ac add, ac edit, ac rm and ac rule do it.
 # Runs on bash 3.2 or later with any POSIX awk.
 
-VERSION=0.1.0
+VERSION=0.2.0
 STORE=${AC_HOME:-${XDG_CONFIG_HOME:-$HOME/.config}/ac}
 # The word being typed: after an optional opening quote, anything but
 # whitespace, quotes, = and backslash.
@@ -25,21 +30,31 @@ ROOT=$(cd "$(dirname "$self")/.." && pwd)
 
 usage() {
     cat <<EOF
-ac: complete the word before the cursor from your own word lists
+ac: complete the word before the cursor from your own lists
 
   ac complete TEXT                       matches for the word at the end of TEXT
   ac complete --menu TEXT                the same, with colour chips, for fzf
   ac add LIST WORD [#RRGGBB] [NOTE...]   add a word, or change its colour or note
-  ac rm LIST WORD                        remove a word
-  ac ls [LIST]                           show the lists, or the words in one
+  ac add LIST NAME < FILE                set an entry's text, in a folder list
+  ac edit LIST NAME                      write an entry's text in \$EDITOR; makes
+                                         LIST a folder list if it is new
+  ac show LIST NAME                      print an entry's text
+  ac rm LIST NAME                        remove an entry
+  ac ls [LIST]                           show the lists, or the entries in one
   ac rules                               show the rules, numbered
   ac rule add LIST CONTEXT               offer LIST after text matching CONTEXT
+  ac rule add --trigger LIST TEXT        offer LIST when a word starts with TEXT;
+                                         the pick replaces TEXT too
   ac rule rm N                           remove rule N
   ac init [--example]                    create the store (with the example lists)
   ac path                                print where the store is
 
 Store: $STORE (set AC_HOME to move it)
-complete exits 0 when a rule matched (even with no words), 1 when none did.
+complete prints one match per line: PRE NAME COLOUR NOTE, tab-separated, where
+PRE is the part of NAME already typed. A match from a trigger rule or with text
+of its own adds TRIGGER LIST TEXT, with the text's newlines as %0A, tabs as %09
+and % as %25. complete exits 0 when a rule matched (even with no matches), 1
+when none did.
 EOF
 }
 
@@ -56,16 +71,43 @@ check_list() {
     esac
 }
 
+check_name() { # an entry's name in a folder list is a file name
+    case $1 in
+        '' | .* | *[!A-Za-z0-9._-]*) die "names in a folder list use letters, digits, '.', '_' and '-': '$1'" ;;
+    esac
+}
+
 check_text() { # what value
     case $2 in *$'\t'* | *$'\n'*) die "the $1 cannot contain a tab or a newline" ;; esac
 }
 
-# Print "N<TAB>LIST<TAB>CONTEXT" for each rule, skipping comments and blanks.
+# Print "N<TAB>LIST<TAB>CONTEXT<TAB>KIND" for each rule, skipping comments and
+# blanks. KIND is "trigger" for a trigger rule and empty otherwise.
 each_rule() {
     awk '/^[[:space:]]*(#|$)/ { next }
-         { n++; list = $1
+         { n++; list = $1; kind = ""
+           if (list ~ /:trigger$/) { kind = "trigger"; sub(/:trigger$/, "", list) }
            sub(/^[[:space:]]*[^[:space:]]+[[:space:]]*/, ""); sub(/[[:space:]]+$/, "")
-           print n "\t" list "\t" $0 }' "$STORE/rules"
+           print n "\t" list "\t" $0 "\t" kind }' "$STORE/rules"
+}
+
+# The file that holds an entry of a folder list: NAME, or NAME.EXT.
+entry_file() { # list name
+    local x b
+    for x in "$STORE/lists/$1/$2" "$STORE/lists/$1/$2".*; do
+        [ -f "$x" ] || continue
+        b=${x##*/}
+        case $b in *'~') continue ;; *.*) b=${b%.*} ;; esac
+        [ "$b" = "$2" ] && { printf '%s\n' "$x"; return 0; }
+    done
+    return 1
+}
+
+has_list() { [ -f "$STORE/lists/$1.tsv" ] || [ -d "$STORE/lists/$1" ]; }
+
+no_rule_hint() { # list
+    each_rule | cut -f2 | grep -qxF -- "$1" && return 0
+    say "note: no rule offers '$1' yet; add one with: ac rule add $1 'CONTEXT', or ac rule add --trigger $1 ';;'"
 }
 
 has_word() { # file word
@@ -83,27 +125,70 @@ rewrite() { # file awk-program
     return $rc
 }
 
-AWK_COMPLETE='
+# Rows for complete: NAME <TAB> COLOUR <TAB> NOTE <TAB> TEXT, from a file list
+# (TEXT is empty: the name is the text) ...
+AWK_WORDS='
+BEGIN { p = ENVIRON["P"] }
+/^#/ || $1 == "" { next }
+p == "" || index($1, p) == 1 { print $1 "\t" $2 "\t" $3 "\t" }'
+# ... or from the files of a folder list. The text drops trailing blank lines
+# and is encoded to fit on one row: % as %25, tab as %09, newline as %0A.
+AWK_TEXTS='
+function emit(   name, i, s, txt, note) {
+    if (file == "") return
+    name = file; sub(/.*\//, "", name); if (name ~ /\./) sub(/\.[^.]*$/, "", name)
+    while (nl > 0 && L[nl] ~ /^[ \t]*$/) nl--
+    if (nl == 0 || name == "" || index(name, p) != 1) return
+    txt = ""
+    for (i = 1; i <= nl; i++) {
+        s = L[i]; gsub(/%/, "%25", s); gsub(/\t/, "%09", s)
+        txt = txt (i > 1 ? "%0A" : "") s
+    }
+    note = L[1]; gsub(/\t/, " ", note)
+    print name "\t\t" note "\t" txt
+}
+BEGIN { p = ENVIRON["P"] }
+FNR == 1 { emit(); file = FILENAME; nl = 0 }
+{ sub(/\r$/, ""); L[++nl] = $0 }
+END { emit() }'
+# Rows to output lines: PRE NAME COLOUR NOTE [TRIGGER LIST TEXT], or with
+# MENU set, PRE NAME DISPLAY [TRIGGER LIST TEXT], DISPLAY being a colour chip,
+# the name padded to the longest match, and the note.
+AWK_FORMAT='
 function hex(s,   i, v) {
     v = 0; s = tolower(s)
     for (i = 1; i <= length(s); i++) v = v * 16 + index("0123456789abcdef", substr(s, i, 1)) - 1
     return v
 }
-BEGIN { p = ENVIRON["P"]; menu = ENVIRON["MENU"] + 0 }
-/^#/ || $1 == "" { next }
-p == "" || index($1, p) == 1 {
-    n++; w[n] = $1; c[n] = $2; t[n] = $3
-    if (length($1) > m) m = length($1)
-}
+BEGIN { p = ENVIRON["P"]; g = ENVIRON["G"]; l = ENVIRON["L"]; menu = ENVIRON["MENU"] + 0 }
+{ n++; w[n] = $1; c[n] = $2; t[n] = $3; x[n] = $4; if (length($1) > m) m = length($1) }
 END {
     for (i = 1; i <= n; i++) {
-        if (!menu) { print p "\t" w[i] "\t" c[i] "\t" t[i]; continue }
+        extra = (g != "" || x[i] != "") ? "\t" g "\t" l "\t" x[i] : ""
+        if (!menu) { print p "\t" w[i] "\t" c[i] "\t" t[i] extra; continue }
         chip = "  "
         if (c[i] ~ /^#[0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f]$/)
             chip = sprintf("\033[48;2;%d;%d;%dm  \033[0m", hex(substr(c[i], 2, 2)), hex(substr(c[i], 4, 2)), hex(substr(c[i], 6, 2)))
-        print p "\t" w[i] "\t" chip " " sprintf("%-" m "s", w[i]) "  \033[2m" t[i] "\033[0m"
+        print p "\t" w[i] "\t" chip " " sprintf("%-" m "s", w[i]) "  \033[2m" t[i] "\033[0m" extra
     }
 }'
+
+# Print the matches in LIST for the name typed so far.
+list_matches() { # list pre trigger menu
+    local d="$STORE/lists/$1" x files
+    if [ -f "$d.tsv" ]; then
+        P=$2 awk -F'\t' "$AWK_WORDS" "$d.tsv"
+    elif [ -d "$d" ]; then
+        files=()
+        for x in "$d/$2"*; do
+            [ -f "$x" ] || continue
+            case ${x##*/} in .* | *'~') continue ;; esac
+            files[${#files[@]}]=$x
+        done
+        [ ${#files[@]} -gt 0 ] || return 0
+        P=$2 awk "$AWK_TEXTS" "${files[@]}"
+    fi | P=$2 G=$3 L=$1 MENU=$4 awk -F'\t' "$AWK_FORMAT"
+}
 
 cmd_complete() {
     local menu=0
@@ -111,24 +196,38 @@ cmd_complete() {
     [ "${1-}" = -- ] && shift
     [ $# -eq 1 ] || die "usage: ac complete [--menu] TEXT"
     need_store
-    local text=$1 n list ctx re pre
-    while IFS=$'\t' read -r n list ctx; do
-        re=$ctx$WORD
-        [[ $text =~ $re ]] || continue
-        pre=${BASH_REMATCH[${#BASH_REMATCH[@]}-1]}
-        [ -f "$STORE/lists/$list.tsv" ] || return 0
-        P=$pre MENU=$menu awk -F'\t' "$AWK_COMPLETE" "$STORE/lists/$list.tsv"
+    local text=$1 n list ctx kind re pre trig
+    while IFS=$'\t' read -r n list ctx kind; do
+        if [ "$kind" = trigger ]; then
+            # A trigger rule: the word being typed starts with the trigger.
+            [[ $text =~ $WORD ]] || continue
+            pre=${BASH_REMATCH[1]}
+            case $pre in "$ctx"*) ;; *) continue ;; esac
+            trig=$ctx pre=${pre#"$ctx"}
+        else
+            re=$ctx$WORD
+            [[ $text =~ $re ]] || continue
+            pre=${BASH_REMATCH[${#BASH_REMATCH[@]}-1]} trig=
+        fi
+        list_matches "$list" "$pre" "$trig" "$menu"
         return 0
     done < <(each_rule)
     return 1
 }
 
 cmd_add() {
-    [ $# -ge 2 ] || die "usage: ac add LIST WORD [#RRGGBB] [NOTE...]"
+    [ $# -ge 2 ] || die "usage: ac add LIST WORD [#RRGGBB] [NOTE...], or ac add LIST NAME < FILE"
     local list=$1 word=$2 colour='' setc=0 setn=0
     shift 2
     check_list "$list"
+    if [ -d "$STORE/lists/$list" ] && [ ! -f "$STORE/lists/$list.tsv" ]; then
+        add_text "$list" "$word" "$@"
+        return
+    fi
     [ -n "$word" ] || die "the word is empty"
+    case $word$* in
+        *$'\n'*) die "a file list holds one line per entry; for text with several lines use a folder list: ac edit LIST NAME" ;;
+    esac
     case $word in \#*) die "a word cannot start with #" ;; esac
     check_text word "$word"
     case ${1-} in
@@ -161,16 +260,75 @@ cmd_add() {
         printf '%s\n' "$line" >> "$f" || die "cannot write $f"
         say "added $word to $list"
     fi
-    if [ $fresh -eq 1 ] && ! each_rule | cut -f2 | grep -qxF -- "$list"; then
-        say "note: no rule offers '$list' yet; add one with: ac rule add $list 'CONTEXT'"
+    [ $fresh -eq 1 ] && no_rule_hint "$list"
+    return 0
+}
+
+# ac add LIST NAME < FILE, for a folder list: the text comes from stdin.
+add_text() { # list name [extra args]
+    local list=$1 name=$2 f new=0 tmp
+    [ $# -eq 2 ] || die "an entry in a folder list has no colour, and its note is its first line: ac add $list $name < FILE"
+    check_name "$name"
+    need_store
+    [ -t 0 ] && die "'$list' is a folder list: give the text on stdin (ac add $list $name < FILE), or write it with: ac edit $list $name"
+    tmp=$(mktemp "${TMPDIR:-/tmp}/ac.XXXXXX") || die "cannot make a temp file"
+    cat > "$tmp"
+    if ! grep -q '[^[:space:]]' "$tmp"; then rm -f "$tmp"; die "no text on stdin"; fi
+    f=$(entry_file "$list" "$name") || { f="$STORE/lists/$list/$name.txt"; new=1; }
+    cat "$tmp" > "$f" || { rm -f "$tmp"; die "cannot write $f"; }
+    rm -f "$tmp"
+    if [ $new -eq 1 ]; then say "added $name to $list"; else say "updated $name in $list"; fi
+}
+
+cmd_edit() {
+    [ $# -eq 2 ] || die "usage: ac edit LIST NAME"
+    local list=$1 name=$2 d f new=0 fresh=0
+    check_list "$list"
+    check_name "$name"
+    need_store
+    d=$STORE/lists/$list
+    [ -f "$d.tsv" ] && die "'$list' is a file list, one line per entry: use ac add $list ..., or give longer text a folder list of its own"
+    if [ ! -d "$d" ]; then mkdir -p "$d" || die "cannot create $d"; fresh=1; fi
+    f=$(entry_file "$list" "$name") || { f="$d/$name.txt"; new=1; }
+    sh -c "${VISUAL:-${EDITOR:-vi}} \"\$1\"" ac-edit "$f" || say "note: the editor exited with an error"
+    if [ ! -f "$f" ] || ! grep -q '[^[:space:]]' "$f"; then
+        rm -f "$f"
+        [ $fresh -eq 1 ] && rmdir "$d" 2> /dev/null
+        if [ $new -eq 1 ]; then say "nothing saved: the text was empty"; else say "removed $name from $list: the text was empty"; fi
+        return 0
+    fi
+    if [ $new -eq 1 ]; then say "added $name to $list"; else say "saved $name in $list"; fi
+    [ $fresh -eq 1 ] && no_rule_hint "$list"
+    return 0
+}
+
+cmd_show() {
+    [ $# -eq 2 ] || die "usage: ac show LIST NAME"
+    check_list "$1"
+    need_store
+    local f
+    if [ -f "$STORE/lists/$1.tsv" ]; then
+        has_word "$STORE/lists/$1.tsv" "$2" || die "'$2' is not in $1"
+        say "$2"
+    elif [ -d "$STORE/lists/$1" ]; then
+        f=$(entry_file "$1" "$2") || die "'$2' is not in $1"
+        awk '{ sub(/\r$/, ""); L[++n] = $0 } END { while (n > 0 && L[n] ~ /^[ \t]*$/) n--; for (i = 1; i <= n; i++) print L[i] }' "$f"
+    else
+        die "there is no list '$1'"
     fi
 }
 
 cmd_rm() {
-    [ $# -eq 2 ] || die "usage: ac rm LIST WORD"
+    [ $# -eq 2 ] || die "usage: ac rm LIST NAME"
     check_list "$1"
     need_store
     local f="$STORE/lists/$1.tsv"
+    if [ ! -f "$f" ] && [ -d "$STORE/lists/$1" ]; then
+        f=$(entry_file "$1" "$2") || die "'$2' is not in $1"
+        rm -f "$f" || die "cannot remove $f"
+        say "removed $2 from $1"
+        return 0
+    fi
     [ -f "$f" ] || die "there is no list '$1'"
     has_word "$f" "$2" || die "'$2' is not in $1"
     W=$2 rewrite "$f" '!/^#/ && $1 == ENVIRON["W"] { next } { print }' || die "cannot write $f"
@@ -180,35 +338,59 @@ cmd_rm() {
 cmd_ls() {
     need_store
     if [ $# -eq 0 ]; then
-        local f name count uses
-        printf '%-16s %5s  %s\n' LIST WORDS RULES
-        for f in "$STORE"/lists/*.tsv; do
-            [ -f "$f" ] || continue
-            name=$(basename "$f" .tsv)
-            count=$(awk -F'\t' '!/^#/ && $1 != "" { n++ } END { print n + 0 }' "$f")
+        local f name count uses show
+        printf '%-16s %5s  %s\n' LIST COUNT RULES
+        for f in "$STORE"/lists/*; do
+            name=${f##*/}
+            if [ -f "$f" ]; then
+                case $name in *.tsv) name=${name%.tsv} ;; *) continue ;; esac
+                count=$(awk -F'\t' '!/^#/ && $1 != "" { n++ } END { print n + 0 }' "$f")
+                show=$name
+            elif [ -d "$f" ]; then
+                [ -f "$f.tsv" ] && continue
+                count=$(entries "$f" | wc -l | tr -d ' ')
+                show=$name/
+            else
+                continue
+            fi
             uses=$(each_rule | awk -F'\t' -v l="$name" '$2 == l { s = s (s ? ", " : "") $1 } END { print (s ? s : "none") }')
-            printf '%-16s %5s  %s\n' "$name" "$count" "$uses"
+            printf '%-16s %5s  %s\n' "$show" "$count" "$uses"
         done
         return 0
     fi
     check_list "$1"
     local f="$STORE/lists/$1.tsv"
+    if [ ! -f "$f" ] && [ -d "$STORE/lists/$1" ]; then
+        list_matches "$1" '' '' 0 | awk -F'\t' '{ n++; w[n] = $2; t[n] = $4; if (length($2) > a) a = length($2) }
+            END { if (a < 4) a = 4; printf "%-" a "s  %s\n", "NAME", "NOTE"; for (i = 1; i <= n; i++) printf "%-" a "s  %s\n", w[i], t[i] }'
+        return 0
+    fi
     [ -f "$f" ] || die "there is no list '$1'"
     awk -F'\t' 'NR == FNR { if (!/^#/ && $1 != "") { if (length($1) > a) a = length($1); if (length($2) > b) b = length($2) } next }
                 FNR == 1 { if (b < 6) b = 6; printf "%-" a "s  %-" b "s  %s\n", "WORD", "COLOUR", "NOTE" }
                 !/^#/ && $1 != "" { printf "%-" a "s  %-" b "s  %s\n", $1, $2, $3 }' "$f" "$f"
 }
 
+# The entry files of a folder list, one per line.
+entries() { # dir
+    local x
+    for x in "$1"/*; do
+        [ -f "$x" ] || continue
+        case ${x##*/} in .* | *'~') continue ;; esac
+        printf '%s\n' "$x"
+    done
+}
+
 cmd_rules() {
     need_store
-    printf '%3s  %-12s %s\n' N LIST CONTEXT
-    local n list ctx
-    while IFS=$'\t' read -r n list ctx; do
-        if [ -f "$STORE/lists/$list.tsv" ]; then
-            printf '%3s  %-12s %s\n' "$n" "$list" "$ctx"
-        else
-            printf '%3s  %-12s %s   (no list %s yet)\n' "$n" "$list" "$ctx" "$list"
-        fi
+    local n list ctx kind wide extra
+    wide=$(each_rule | awk -F'\t' '{ if (length($2) > m) m = length($2) } END { print (m > 12 ? m : 12) }')
+    printf '%3s  %-*s %s\n' N "$wide" LIST CONTEXT
+    while IFS=$'\t' read -r n list ctx kind; do
+        extra=''
+        [ "$kind" = trigger ] && extra='   (trigger)'
+        has_list "$list" || extra="$extra   (no list $list yet)"
+        printf '%3s  %-*s %s%s\n' "$n" "$wide" "$list" "$ctx" "$extra"
     done < <(each_rule)
 }
 
@@ -217,7 +399,20 @@ cmd_rule() {
     shift
     case $sub in
         add)
-            [ $# -ge 2 ] || die "usage: ac rule add LIST CONTEXT"
+            if [ "${1-}" = --trigger ]; then
+                shift
+                [ $# -eq 2 ] || die "usage: ac rule add --trigger LIST TEXT"
+                check_list "$1"
+                case $2 in
+                    '' | *[[:space:]\"\'=\\]*) die "a trigger starts a word, so it cannot be empty or hold spaces, quotes, = or \\: '$2'" ;;
+                esac
+                need_store
+                printf '%-9s %s\n' "$1:trigger" "$2" >> "$STORE/rules" || die "cannot write $STORE/rules"
+                say "added rule $(each_rule | wc -l | tr -d ' '): offer $1 when a word starts with $2, which the pick replaces"
+                has_list "$1" || say "note: '$1' has no entries yet; add one with: ac edit $1 NAME"
+                return 0
+            fi
+            [ $# -ge 2 ] || die "usage: ac rule add [--trigger] LIST CONTEXT"
             local list=$1
             shift
             local ctx="$*" re
@@ -229,7 +424,7 @@ cmd_rule() {
             [ $? -eq 2 ] && die "not a valid regex: $ctx"
             printf '%-9s %s\n' "$list" "$ctx" >> "$STORE/rules" || die "cannot write $STORE/rules"
             say "added rule $(each_rule | wc -l | tr -d ' '): offer $list after $ctx"
-            [ -f "$STORE/lists/$list.tsv" ] || say "note: '$list' has no words yet; add some with: ac add $list WORD"
+            has_list "$list" || say "note: '$list' has no words yet; add some with: ac add $list WORD"
             ;;
         rm)
             [ $# -eq 1 ] || die "usage: ac rule rm N"
@@ -242,7 +437,7 @@ cmd_rule() {
                 die "cannot write $STORE/rules"
             say "removed rule $1: $gone"
             ;;
-        *) die "usage: ac rule add LIST CONTEXT | ac rule rm N" ;;
+        *) die "usage: ac rule add [--trigger] LIST CONTEXT | ac rule rm N" ;;
     esac
 }
 
@@ -252,16 +447,19 @@ cmd_init() {
     [ -f "$STORE/rules" ] && die "a store already exists at $STORE"
     mkdir -p "$STORE/lists" || die "cannot create $STORE"
     if [ $example -eq 1 ]; then
-        cp "$ROOT/examples/rules" "$STORE/rules" && cp "$ROOT/examples/lists/"*.tsv "$STORE/lists/" ||
+        cp "$ROOT/examples/rules" "$STORE/rules" && cp -R "$ROOT/examples/lists/." "$STORE/lists/" ||
             die "cannot copy the examples from $ROOT/examples"
     else
         cat > "$STORE/rules" <<'EOF' || die "cannot write $STORE/rules"
 # ac rules: which list to offer, by the text just before the word you type.
 # One rule per line: LIST CONTEXT. The first rule whose CONTEXT matches wins.
 # CONTEXT is a bash regex; ac adds the word pattern after it itself.
-# Manage them with: ac rules, ac rule add LIST CONTEXT, ac rule rm N
-# Example:
+# A trigger rule, "LIST:trigger TEXT", offers LIST when the word you type
+# starts with TEXT, and the pick replaces TEXT too.
+# Manage them with: ac rules, ac rule add [--trigger] LIST CONTEXT, ac rule rm N
+# Examples:
 #   themes    TERM_THEME=
+#   text-snippets:trigger ;;
 EOF
     fi
     say "created $STORE"
@@ -270,6 +468,8 @@ EOF
 case ${1-} in
     complete | c) shift; cmd_complete "$@" ;;
     add) shift; cmd_add "$@" ;;
+    edit) shift; cmd_edit "$@" ;;
+    show) shift; cmd_show "$@" ;;
     rm) shift; cmd_rm "$@" ;;
     ls) shift; cmd_ls "$@" ;;
     rules) cmd_rules ;;

@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+# What this script does, in one line.
+set -euo pipefail
+
+main() {
+    :
+}
+
+main "$@"

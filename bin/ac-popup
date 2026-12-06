@@ -1,8 +1,16 @@
 #!/usr/bin/env bash
 # ac-popup PANE [CLIENT]: complete the word before the cursor in a tmux pane.
 # Reads the screen row at the cursor, asks ac, shows the matches in an fzf
-# popup under the word, then types the rest of the pick into the pane.
-# One match is typed straight away, with no popup. ac.tmux binds this to a key.
+# popup under the word, then puts the pick into the pane. One match of one
+# line goes in straight away, with no popup. ac.tmux binds this to a key.
+#
+# How the pick goes in depends on its text:
+#   one line          typed (for a word, only the part not yet typed)
+#   several lines     pasted whole (tmux paste-buffer -p) into a program on
+#                     the @ac-paste-apps list; joined into one line elsewhere,
+#                     so a newline never runs a command or sends half a prompt
+# The list defaults to 'claude bash'. bash counts only when it is 5.1 or later,
+# which takes a paste whole; older bash would run each line as a command.
 pane=${1:?usage: ac-popup PANE [CLIENT]}
 client=${2-}
 
@@ -15,38 +23,103 @@ ac=${AC_BIN:-$(cd "$(dirname "$self")" && pwd)/ac}
 
 msg() { tmux display-message ${client:+-c "$client"} "ac: $1"; }
 
-read -r cx cy pl pt ph ww top < <(tmux display-message -p -t "$pane" \
-    '#{cursor_x} #{cursor_y} #{pane_left} #{pane_top} #{pane_height} #{window_width} #{?#{==:#{status-position},top},1,0}')
+# An entry's text, as ac complete encodes it on one line.
+decode() {
+    local t=$1 nl=$'\n' tb=$'\t'
+    t=${t//"%0A"/$nl}; t=${t//"%09"/$tb}; t=${t//"%25"/%}
+    printf '%s' "$t"
+}
+
+# Does the pane's program take a paste of several lines as one block?
+paste_ok() {
+    local apps cmd pid fg exe v
+    apps=$(tmux show-option -gqv @ac-paste-apps)
+    tmux show-option -gq @ac-paste-apps | grep -q . || apps='claude bash'
+    cmd=$(tmux display-message -p -t "$pane" '#{pane_current_command}')
+    case " $apps " in *" $cmd "*) ;; *) return 1 ;; esac
+    [ "$cmd" = bash ] || return 0
+    # bash: ask the foreground process's own binary for its version.
+    pid=$(tmux display-message -p -t "$pane" '#{pane_pid}')
+    fg=$(ps -o tpgid= -p "$pid" 2> /dev/null | tr -d ' ')
+    exe=$(readlink "/proc/${fg:-$pid}/exe" 2> /dev/null) || exe=$(ps -o comm= -p "${fg:-$pid}" 2> /dev/null)
+    case $exe in /*) ;; *) return 1 ;; esac
+    v=$("$exe" -c 'echo $((BASH_VERSINFO[0] * 100 + BASH_VERSINFO[1]))' 2> /dev/null)
+    [ "${v:-0}" -ge 501 ]
+}
+
+read -r cx cy pl pt ph ww wh top < <(tmux display-message -p -t "$pane" \
+    '#{cursor_x} #{cursor_y} #{pane_left} #{pane_top} #{pane_height} #{window_width} #{window_height} #{?#{==:#{status-position},top},1,0}')
 row=$(tmux capture-pane -p -t "$pane" -S "$cy" -E "$cy")
 printf -v row '%-*s' "$cx" "$row"        # capture-pane drops trailing spaces
 out=$("$ac" complete --menu "${row:0:$cx}") || { msg "nothing to complete here"; exit 0; }
 [ -n "$out" ] || { msg "no match"; exit 0; }
+# Each line: PRE NAME DISPLAY [TRIGGER LIST TEXT]
 pre=${out%%$'\t'*}
+first=$(printf '%s\n' "$out" | head -1)
+trig=$(printf '%s\n' "$first" | cut -f4)
+list=$(printf '%s\n' "$first" | cut -f5)
 n=$(printf '%s\n' "$out" | wc -l | tr -d ' ')
+texts=$(printf '%s\n' "$out" | cut -f6 | grep -c .)
 
+pick=''
 if [ "$n" -eq 1 ]; then
-    word=$(printf '%s\n' "$out" | cut -f2)
-else
+    pick=$(printf '%s\n' "$out" | cut -f2-)
+    case $(printf '%s\n' "$pick" | cut -f5) in *%0A*) pick='' ;; esac   # several lines: show them first
+fi
+if [ -z "$pick" ]; then
     command -v fzf > /dev/null || { msg "fzf is not installed"; exit 0; }
     tmp=$(mktemp -d "${TMPDIR:-/tmp}/ac.XXXXXX") || exit 0
     printf '%s\n' "$out" | cut -f2- > "$tmp/in"
     # Size: the widest row plus border and fzf's pointer; height: border 2,
-    # query 1, separator 1, then up to 8 rows.
+    # query 1, separator 1, then up to 8 rows. Text gets a preview on the right.
     wide=$(printf '%s\n' "$out" | awk -F'\t' '{ d = $3; gsub(/\033\[[0-9;]*m/, "", d); if (length(d) > m) m = length(d) } END { print m + 0 }')
-    w=$((wide + 7)); [ "$w" -lt 24 ] && w=24; [ "$w" -gt "$ww" ] && w=$ww
+    w=$((wide + 7)); [ "$w" -lt 24 ] && w=24
     h=$((n < 8 ? n + 4 : 12))
-    x=$((pl + cx - ${#pre})); [ $((x + w)) -gt "$ww" ] && x=$((ww - w)); [ "$x" -lt 0 ] && x=0
+    preview=''
+    if [ "$texts" -gt 0 ]; then
+        [ "$w" -gt 44 ] && w=44
+        w=$((w + 60)) h=16
+        [ "$h" -gt $((wh - 1)) ] && h=$((wh - 1))
+        printf -v preview ' --preview=%q --preview-window=right,60%%,wrap' "$(printf '%q' "$ac") show $list {1}"
+    fi
+    [ "$w" -gt "$ww" ] && w=$ww
+    x=$((pl + cx - ${#trig} - ${#pre})); [ $((x + w)) -gt "$ww" ] && x=$((ww - w)); [ "$x" -lt 0 ] && x=0
     # -y is the popup's bottom edge: below the cursor row, or above it if no room.
     if [ $((cy + 1 + h)) -gt "$ph" ] && [ "$cy" -ge "$h" ]; then
         y=$((top + pt + cy))
     else
         y=$((top + pt + cy + 1 + h))
     fi
-    printf -v query '%q' "$pre"
-    tmux display-popup -E ${client:+-c "$client"} -t "$pane" -x "$x" -y "$y" -w "$w" -h "$h" \
-        "fzf --ansi --reverse --no-info -d '\t' --with-nth 2 --query=$query < '$tmp/in' > '$tmp/out'"
-    word=$(cut -f1 "$tmp/out" 2> /dev/null)
+    printf 'export SHELL=/bin/sh\nexec fzf --ansi --reverse --no-info -d %q --with-nth 2 --query=%q%s < %q > %q\n' \
+        '\t' "$pre" "$preview" "$tmp/in" "$tmp/out" > "$tmp/run"
+    tmux display-popup -E ${client:+-c "$client"} -t "$pane" -x "$x" -y "$y" -w "$w" -h "$h" "bash '$tmp/run'"
+    pick=$(cat "$tmp/out" 2> /dev/null)
     rm -rf "$tmp"
 fi
-[ -n "$word" ] && tmux send-keys -t "$pane" -l "${word:${#pre}}"
+[ -n "$pick" ] || exit 0
+
+# The pick's line: NAME DISPLAY [TRIGGER LIST TEXT]
+name=$(printf '%s\n' "$pick" | cut -f1)
+text=$(printf '%s\n' "$pick" | cut -f5)
+if [ -n "$text" ]; then text=$(decode "$text"); else text=$name; fi
+gone=$trig$pre                          # the typed text the pick replaces
+if [ -z "$trig" ] && [ "${text:0:${#pre}}" = "$pre" ]; then
+    text=${text:${#pre}} gone=''          # a word: type only the rest of it
+fi
+mode=''
+case $text in
+    *$'\n'*)
+        if paste_ok; then
+            mode=-p
+        else
+            text=$(printf '%s\n' "$text" | awk '{ gsub(/^[ \t]+|[ \t]+$/, "") } $0 != "" { s = s (s == "" ? "" : " ") $0 } END { printf "%s", s }')
+        fi ;;
+esac
+[ -n "$gone" ] && tmux send-keys -t "$pane" -N "${#gone}" BSpace
+[ -n "$text" ] || exit 0
+# Through a buffer, not send-keys: text that starts with - would be read as an
+# option, and long text would not fit in one tmux command.
+buf=ac-$$
+printf '%s' "$text" | tmux load-buffer -b "$buf" - &&
+    tmux paste-buffer $mode -d -b "$buf" -t "$pane"
 exit 0
