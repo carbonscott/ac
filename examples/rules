@@ -1,0 +1,7 @@
+# ac rules: which list to offer, by the text just before the word you type.
+# One rule per line: LIST CONTEXT. The first rule whose CONTEXT matches wins.
+# CONTEXT is a bash regex; ac adds the word pattern after it itself.
+# Manage them with: ac rules, ac rule add LIST CONTEXT, ac rule rm N
+themes    TERM_THEME=
+themes    (^|[[:space:]])theme[[:space:]]+
+bg        BG_COLOR=

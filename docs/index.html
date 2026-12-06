@@ -1,0 +1,431 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ac: anywhere autocomplete</title>
+<meta name="description" content="One key completes from your own word lists in bash, Vim and any terminal app.">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&family=Geist+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+/* VOICE work: a design proposal for one person's own terminal setup
+   IDEA their tmux window in sonoran-dusk; the menu appears at the cursor whatever app owns the pane
+   PICTURE a live mock terminal (bash, Vim, a throwaway CLI) with the trace of each key press beside it
+   COLOUR white or near-black ground, warm ink, dusk amber #e8a860 as the one accent; the terminal is always sonoran-dusk
+   TYPE Geist 600 + Geist, Geist Mono inside the terminal and code
+   LAYOUT title and verdict across the top; terminal two thirds, trace one third; stacks below 900px */
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#12100e);--ink:light-dark(#1a1612,#efe7dc);--mute:light-dark(#5f574e,#a89c8e);--rule:light-dark(#e7e1d9,#2e2925);--panel:light-dark(#f7f3ee,#1b1815);--amber:#e8a860;--amberink:light-dark(#8a4f12,#f0b878);--tbg:#171412;--tfg:#eadfce;--tdim:#8a7d6f}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Geist,system-ui,sans-serif;overflow-x:clip}
+.band{padding-block:clamp(24px,3.5vw,52px);padding-inline:max(5vw,16px)}
+.wrap{max-width:1240px;margin:0 auto}
+h1{font-size:clamp(32px,4.4vw,48px);line-height:1.05;letter-spacing:-.02em;margin:0 0 14px;text-wrap:balance;font-weight:650}
+h2{font-size:24px;line-height:1.15;letter-spacing:-.01em;margin:0 0 12px;font-weight:620}
+h3{font-size:17px;margin:0 0 6px}
+p{margin:0 0 12px;max-width:70ch}
+.lede{font-size:18px;max-width:64ch}
+code,pre,.mono{font-family:'Geist Mono',ui-monospace,Menlo,monospace}
+code{font-size:.92em;overflow-wrap:anywhere}
+.top{border-bottom:1px solid var(--rule);padding-bottom:20px}
+.ctl{display:flex;flex-wrap:wrap;gap:10px 16px;align-items:center;margin-bottom:14px}
+.ctl>span{color:var(--mute);font-size:15px}
+.seg{display:flex;flex-wrap:wrap;border:1px solid var(--rule);border-radius:10px;overflow:hidden}
+.seg label{position:relative;cursor:pointer}
+.seg input{position:absolute;opacity:0}
+.seg span{display:block;padding:10px 14px;min-height:44px;font-size:15px;border-right:1px solid var(--rule)}
+.seg label:last-child span{border-right:0}
+.seg input:checked+span{background:var(--ink);color:var(--bg)}
+.seg input:focus-visible+span{outline:2px solid var(--amber);outline-offset:-3px}
+.stage{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,1fr);gap:24px;align-items:start}
+.term{position:relative;background:var(--tbg);color:var(--tfg);border-radius:10px;overflow:hidden;box-shadow:0 1px 0 rgba(0,0,0,.2);outline:none;cursor:text}
+.term:focus-within{box-shadow:0 0 0 2px var(--amber)}
+.title{display:flex;gap:7px;align-items:center;padding:9px 12px;background:#221d19;font-size:13px;color:var(--tdim)}
+.title i{width:11px;height:11px;border-radius:50%;background:#3a322b}
+.scr{position:relative;font:15px/1.5 'Geist Mono',ui-monospace,Menlo,monospace;padding:10px 14px;height:calc(13*1.5em + 20px);white-space:pre;overflow-x:auto;overflow-y:hidden}
+.scr .r{height:1.5em}
+.cur{background:var(--tfg);color:var(--tbg)}
+.cur.bar{display:inline-block;width:2px;height:1.2em;vertical-align:-.25em;margin-right:-2px}
+.dim{color:var(--tdim)}.num{color:#e8a860}.tilde{color:#5a4f45}.cmd{color:#e8a860}
+.pop{position:absolute;background:var(--tbg);border:1px solid #9c8f80;border-radius:2px;width:42ch;z-index:2}
+.pop .nm{width:20ch;flex:none;overflow:hidden}.pop .nt{color:var(--tdim);white-space:nowrap;overflow:hidden}
+.pop .q{padding:0 1ch;border-bottom:1px solid #4a4038}
+.pop .it{display:flex;gap:1ch;padding:0 1ch 0 0;align-items:center}
+.pop .it::before{content:'';width:1ch;flex:none}
+.pop .it.on{background:#3a312a}
+.pop .it.on::before{content:'▌';color:#e8a860}
+.pop b{font-weight:600;color:#f0b878}
+.sw{display:inline-block;width:1.4ch;height:.9em;border-radius:2px;flex:none}
+.pum{position:absolute;background:#3b332c;z-index:2;min-width:20ch}
+.pum .it{display:flex;gap:2ch;padding:0 1ch}.pum .it span:first-child{min-width:19ch}.pum .nt{color:#a99b8b}.pum .it.on .nt{color:#3a2a1a}.pum .it.on{background:#e8a860;color:#171412}
+.sbar{display:flex;gap:2ch;align-items:center;font:14px/1 'Geist Mono',monospace;padding:0 8px;height:30px;transition:background .5s,color .5s}
+.sbar button{font:inherit;color:inherit;background:none;border:0;padding:0 2px;height:30px;cursor:pointer}
+.sbar button[aria-current=true]{font-weight:600;text-decoration:underline}
+.sbar .clock{margin-left:auto;white-space:nowrap}
+#kb{position:absolute;left:0;top:0;width:1px;height:1px;opacity:0;font-size:16px;border:0;padding:0;resize:none}
+.hint{font-size:14px;color:var(--mute);margin:10px 0 8px}
+.pad{display:flex;flex-wrap:wrap;gap:8px}
+.pad button,.copy{font:500 15px Geist,sans-serif;min-height:44px;padding:0 16px;border-radius:8px;border:1px solid var(--rule);background:var(--panel);color:var(--ink);cursor:pointer}
+.pad button:focus-visible,.copy:focus-visible{outline:2px solid var(--amber);outline-offset:2px}
+.trace{background:var(--panel);border:1px solid var(--rule);border-radius:10px;padding:18px 18px 8px}
+.trace ol{list-style:none;margin:0;padding:0;counter-reset:s}
+.trace li{counter-increment:s;position:relative;padding:0 0 14px 34px;font-size:15px}
+.trace li::before{content:counter(s);position:absolute;left:0;top:1px;width:22px;height:22px;border-radius:50%;background:var(--amber);color:#171412;font:600 13px/22px Geist,sans-serif;text-align:center}
+.trace li.off{opacity:.45}.trace li.off::before{background:var(--rule);color:var(--mute)}
+.trace li.warn::before{background:#c8371e;color:#fff}
+.trace strong{display:block;font-weight:600}
+#note{font-size:14px;color:var(--mute);border-top:1px solid var(--rule);padding-top:10px}
+.flow{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1.1fr) auto minmax(0,1.3fr);gap:14px;align-items:center;margin:18px 0 26px}
+.box{border:1px solid var(--rule);border-radius:10px;padding:14px 16px;background:var(--panel);font-size:15px}
+.box.core{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+.box ul{margin:6px 0 0;padding-left:18px}
+.arrow{font-size:26px;color:var(--amberink)}
+pre,.scroll{overflow-x:auto}
+table{border-collapse:collapse;width:100%;font-size:15px}
+th,td{text-align:left;vertical-align:top;padding:9px 10px;border-bottom:1px solid var(--rule)}
+th{font-weight:600;border-bottom:1.5px solid var(--ink)}
+tr.pick td{background:color-mix(in srgb,var(--amber) 18%,transparent)}
+.yes{color:light-dark(#2d6a1f,#8fd48f)}.no{color:light-dark(#a3301b,#f08a74)}
+.two{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:28px}
+.code{position:relative;margin:0 0 18px}
+.code pre{background:var(--tbg);color:var(--tfg);border-radius:10px;padding:14px 16px;margin:0;font-size:13.5px;line-height:1.5}
+.code .copy{position:absolute;top:8px;right:8px;min-height:34px;padding:0 12px;font-size:13px;background:#2a2420;color:#eadfce;border-color:#463c34}
+.cap{font-size:14px;color:var(--mute);margin:6px 0 0}
+.st{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.25fr);gap:24px;align-items:start;margin:18px 0 28px}
+.tree{margin:4px 0 16px;font-size:14px;line-height:1.5;white-space:pre;overflow-x:auto}
+.fl{font:600 14px 'Geist Mono',monospace;margin:0 0 6px;color:var(--mute)}
+pre.file{background:var(--tbg);color:var(--tfg);border-radius:10px;padding:12px 0;margin:0 0 16px;font-size:13.5px;line-height:1.6}
+pre.file span{display:block;padding:0 16px}pre.file .c{color:var(--tdim)}pre.file .hit{background:rgba(232,168,96,.22)}
+.verdict{font-size:17px;margin-top:14px}
+ul.lim{padding-left:20px;margin:0}
+a{color:var(--amberink)}
+.get{display:flex;flex-wrap:wrap;gap:12px;align-items:center;margin-top:18px}
+.btn{display:inline-flex;align-items:center;min-height:44px;padding:0 18px;border-radius:8px;background:var(--ink);color:var(--bg);font-weight:600;text-decoration:none}
+.btn:focus-visible{outline:2px solid var(--amber);outline-offset:2px}
+.get code{background:var(--panel);border:1px solid var(--rule);padding:9px 12px;border-radius:8px;font-size:14px}
+.pop.inl{border:0;border-top:1px solid #4a4038;background:var(--tbg)}
+.foot{border-top:1px solid var(--rule);color:var(--mute);font-size:14px}ul.lim li{margin-bottom:8px}
+@media(max-width:900px){.stage,.two,.st{grid-template-columns:minmax(0,1fr)}.flow{grid-template-columns:minmax(0,1fr)}.arrow{transform:rotate(90deg);justify-self:center;line-height:1}}
+@media(max-width:600px){.scr{font-size:12.5px}table{font-size:13px}th,td{padding:6px 4px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px}.stack td{display:flex;justify-content:space-between;gap:12px;border:0;padding:3px 0;text-align:right}.stack td::before{content:attr(data-l);text-align:left;color:var(--mute)}}
+@media(prefers-reduced-motion:reduce){.sbar{transition:none}}
+</style></head><body>
+<header class="band top"><div class="wrap">
+<h1>One completer for bash, Vim and any terminal app</h1>
+<p class="lede"><strong>One key, Alt-/, completes from your own word lists in any terminal app.</strong> A small command, <code>ac</code>, reads the text before the cursor and prints the matches. tmux draws the menu at the cursor, so the same key works in bash, in Vim and in tools you didn't write. Vim gets its own menu from a small plugin that calls the same command.</p>
+<div class="get"><a class="btn" href="https://github.com/carbonscott/ac">Source on GitHub</a><code>git clone https://github.com/carbonscott/ac.git &amp;&amp; cd ac &amp;&amp; ./install.sh --example</code></div>
+</div></header>
+
+<section class="band"><div class="wrap">
+<div class="ctl"><span>Who draws the menu</span>
+<div class="seg" role="radiogroup" aria-label="Who draws the menu">
+<label><input type="radio" name="mode" id="m-mix" value="mix" checked><span>Mix (recommended)</span></label>
+<label><input type="radio" name="mode" id="m-tmux" value="tmux"><span>tmux everywhere</span></label>
+<label><input type="radio" name="mode" id="m-app" value="app"><span>Each app on its own</span></label>
+</div></div>
+<div class="stage">
+<div>
+<div class="term" id="term">
+<div class="title"><i></i><i></i><i></i><span id="ttl">tmux: main</span></div>
+<div class="scr" id="scr"></div>
+<div class="sbar" id="sbar"><span>[main]</span><span id="wins"></span><span class="clock" id="clock"></span></div>
+<textarea id="kb" aria-label="Terminal input" autocapitalize="off" autocomplete="off" autocorrect="off" spellcheck="false"></textarea>
+</div>
+<p class="hint" id="hint">Click the terminal, then type. Tab (standing in for Alt-/) completes; ↑ ↓ choose; Enter accepts; Esc cancels. Switch windows on the status bar.</p>
+<div class="pad"><button id="b-tab">Complete</button><button id="b-up" aria-label="Previous match">↑</button><button id="b-dn" aria-label="Next match">↓</button><button id="b-ent">Enter</button><button id="b-esc">Esc</button><button id="b-reset">Reset</button></div>
+</div>
+<aside class="trace" aria-live="polite"><h2>What that key press did</h2><ol id="trace"></ol><p id="note">Chips and notes come from <code>lists/themes.tsv</code>, as in the real popup.</p></aside>
+</div>
+</div></section>
+
+<section class="band"><div class="wrap">
+<h2>One brain, two menus</h2>
+<p>Completion splits in two. <em>What</em> to suggest lives in one command every app can call. <em>Where</em> the menu appears depends on the app, and tmux covers every app that has no hook of its own.</p>
+<div class="flow">
+<div class="box"><h3>ac's own folder</h3><ul><li><code>rules</code>: which list, after which text</li><li><code>lists/themes.tsv</code>: 44 themes with colour and note</li><li><code>lists/bg.tsv</code>: dark, light</li></ul></div>
+<div class="arrow" aria-hidden="true">→</div>
+<div class="box core"><h3>ac</h3>Text before the cursor in; candidates out. The first matching line in <code>rules</code> picks the list.</div>
+<div class="arrow" aria-hidden="true">→</div>
+<div class="box"><h3>Front ends</h3><ul><li><strong>tmux popup</strong>: any app in a tmux pane; should work over ssh too (untested)</li><li><strong>Vim plugin</strong>: Vim's own menu, Normal mode included</li><li><strong><code>shell/ac.bash</code></strong>: bash outside tmux</li></ul></div>
+</div>
+<div class="scroll"><table class="stack">
+<thead><tr><th>Approach</th><th>bash</th><th>Vim</th><th>Third-party CLI</th><th>When the menu opens</th><th>Reads</th><th>Cost</th></tr></thead>
+<tbody>
+<tr><td>Vim plugin only (completefunc, nvim-cmp)</td><td class="no">no</td><td class="yes">yes</td><td class="no">no</td><td>as you type</td><td>Vim buffer</td><td>small</td></tr>
+<tr><td>Each app's own hook</td><td class="yes">yes</td><td class="yes">yes</td><td class="no">only if it has one</td><td>on a key</td><td>app's buffer</td><td>one adapter per app</td></tr>
+<tr><td>rlwrap around a tool</td><td>n/a</td><td class="no">no</td><td class="yes">line-based tools</td><td>on Tab</td><td>keystrokes</td><td>launch every tool through it</td></tr>
+<tr><td>PTY wrapper drawing overlays (inshellisense style)</td><td class="yes">yes</td><td class="no">breaks full-screen apps</td><td>line-based tools</td><td>as you type</td><td>keystrokes</td><td>large and fragile</td></tr>
+<tr><td>tmux popup alone</td><td class="yes">yes</td><td>Insert mode only</td><td class="yes">yes</td><td>on a key</td><td>screen text</td><td>one script</td></tr>
+<tr class="pick"><td><strong>ac: tmux popup + Vim plugin</strong></td><td class="yes">yes</td><td class="yes">yes, own menu</td><td class="yes">yes</td><td>on a key</td><td>screen, or Vim's buffer</td><td>small scripts, 113 tests</td></tr>
+</tbody></table></div>
+</div></section>
+
+<section class="band" id="store"><div class="wrap">
+<h2>ac keeps its own word lists, in plain text</h2>
+<p>ac never reads another program's config. It owns one folder of plain text, and its own commands edit it, so you never have to open the files by hand.</p>
+<div class="st">
+<div class="trace"><h3>The folder</h3>
+<div class="tree mono">~/.config/ac/          ($AC_HOME)
+├── rules            which list, after which text
+└── lists/
+    ├── themes.tsv   44 themes: word, colour, note
+    └── bg.tsv       dark, light</div>
+<h3 id="st-h">How the last lookup went</h3>
+<ol id="st-steps"></ol></div>
+<div><div class="fl">rules</div><pre class="file" id="st-rules"></pre><div class="fl" id="st-ln">lists/themes.tsv</div><pre class="file" id="st-list"></pre></div>
+</div>
+<h3>Why plain text, not JSON or a database</h3>
+<div class="scroll"><table class="stack">
+<thead><tr><th>Format</th><th>Edit in Vim</th><th>Comments</th><th>Lookup on each key press</th><th>Git diff</th><th>Learn what you pick most</th></tr></thead>
+<tbody>
+<tr class="pick"><td><strong>Plain text: rules + .tsv</strong></td><td>one line per word</td><td class="yes"># lines</td><td>awk, about 5 ms measured</td><td>the one changed line</td><td>needs a history file</td></tr>
+<tr><td>JSON</td><td>quotes, commas, brackets</td><td class="no">not allowed</td><td>jq, a bigger program</td><td>usually one line</td><td>awkward</td></tr>
+<tr><td>SQLite</td><td>through sqlite3 or a script</td><td class="no">no</td><td>sqlite3, a bigger program</td><td class="no">binary, no diff</td><td class="yes">a natural fit</td></tr>
+</tbody></table></div>
+<p class="verdict"><strong>Plain text now.</strong> Move to SQLite only if you want ac to rank the words you pick most, or a list grows past tens of thousands of words.</p>
+<p>Owning the lists has one cost: when a new theme appears, ac won't offer it until you add it. The example <code>themes.tsv</code> was filled once from a tmux theme script; ac never reads that script.</p>
+<div class="code"><button class="copy" data-c="c5">Copy</button><pre id="c5">ac add themes harbour-night '#225588' dark, mine   # add, or change its colour or note
+ac rm themes harbour-night                         # remove
+ac ls themes                                       # the list as a table
+ac rule add hosts 'ssh[[:space:]]+'                # offer hosts after "ssh "
+ac complete 'export TERM_THEME=sono'               # what Alt-/ would offer</pre></div>
+</div></section>
+
+<section class="band"><div class="wrap two">
+<div>
+<h2>How Vim completes today</h2>
+<p>Completion lives in Insert mode. A key picks the source, and Vim shows the matches in its popup menu: Ctrl-N and Ctrl-P move, Ctrl-Y accepts, Ctrl-E cancels. Plugins such as nvim-cmp open the same menu as you type and merge several sources.</p>
+<p>None of the built-in sources knows your theme names. Ctrl-N comes closest, but it needs theme.sh open, and it stops at the dash: <code>-</code> is not in <code>'iskeyword'</code>, so it offers <code>sonoran</code> without <code>-dusk</code>.</p>
+</div>
+<div class="scroll"><table class="stack">
+<thead><tr><th>Keys in Insert mode</th><th>Completes from</th><th>For TERM_THEME</th></tr></thead>
+<tbody>
+<tr><td class="mono">Ctrl-N / Ctrl-P</td><td>words in open buffers</td><td>half a name</td></tr>
+<tr><td class="mono">Ctrl-X Ctrl-K</td><td>a dictionary file</td><td>works if you keep a theme list file</td></tr>
+<tr><td class="mono">Ctrl-X Ctrl-F</td><td>file names</td><td>no</td></tr>
+<tr><td class="mono">Ctrl-X Ctrl-O</td><td>omnifunc (filetype or LSP)</td><td>no</td></tr>
+<tr><td class="mono">Ctrl-X Ctrl-U</td><td>completefunc you write</td><td>could call ac</td></tr>
+<tr class="pick"><td class="mono">Alt-/ (ac's plugin)</td><td>ac, through <code>complete()</code></td><td>yes, with notes</td></tr>
+</tbody></table></div>
+</div></section>
+
+<section class="band" id="install"><div class="wrap">
+<h2>Install and wire it up</h2>
+<p>One installer links the commands, creates the store, adds one line to tmux.conf and links the Vim and Neovim plugin. It is safe to rerun.</p>
+<div class="two">
+<div>
+<div class="code"><button class="copy" data-c="c1">Copy</button><pre id="c1">git clone https://github.com/carbonscott/ac.git ~/codes/ac
+cd ~/codes/ac
+./install.sh --example          # --example: start with the 44 themes
+tmux source-file ~/.tmux.conf   # load the key into running servers</pre></div>
+<h3>What it adds to tmux.conf</h3>
+<div class="code"><button class="copy" data-c="c2">Copy</button><pre id="c2">run-shell '~/codes/ac/ac.tmux'
+
+# ac.tmux binds one key. Vim gets it; everything else gets the popup:
+bind -n M-/ if -F '#{m:*vim*,#{pane_current_command}}' \
+  'send-keys M-/' 'run-shell -b "ac-popup #{pane_id} #{client_name}"'</pre></div>
+<h3>Vim and bash</h3>
+<div class="code"><button class="copy" data-c="c3">Copy</button><pre id="c3">" plugin/ac.vim, linked into Vim's and Neovim's pack folders
+inoremap &lt;silent&gt; &lt;M-/&gt; &lt;C-r&gt;=ac#complete()&lt;CR&gt;
+nnoremap &lt;silent&gt; &lt;M-/&gt; a&lt;C-r&gt;=ac#complete()&lt;CR&gt;
+
+# bash outside tmux: add to ~/.bashrc
+source ~/codes/ac/shell/ac.bash</pre></div>
+</div>
+<div>
+<h3>ac help</h3>
+<div class="code"><button class="copy" data-c="c4">Copy</button><pre id="c4">ac: complete the word before the cursor from your own word lists
+
+  ac complete TEXT                       matches for the word at the end of TEXT
+  ac complete --menu TEXT                the same, with colour chips, for fzf
+  ac add LIST WORD [#RRGGBB] [NOTE...]   add a word, or change its colour or note
+  ac rm LIST WORD                        remove a word
+  ac ls [LIST]                           show the lists, or the words in one
+  ac rules                               show the rules, numbered
+  ac rule add LIST CONTEXT               offer LIST after text matching CONTEXT
+  ac rule rm N                           remove rule N
+  ac init [--example]                    create the store (with the example lists)
+  ac path                                print where the store is
+
+Store: ~/.config/ac (set AC_HOME to move it)
+complete exits 0 when a rule matched (even with no words), 1 when none did.</pre></div>
+<h3>Captured from the real popup</h3>
+<div class="code"><pre>mytool&gt; theme
+              ┌──────────────────────────────────────────┐
+              │&gt; light coa                               │
+              │───────────────────────────────────────── │
+              │▌    coastal-linen        light, Rex      │
+              │▌    parchment            light, Conway   │
+mytool received: 'theme coastal-linen'</pre></div>
+<p class="cap">A throwaway Python CLI with no completion of its own. The query matches the word and the note. The gap before each name is the colour chip, which drew sonoran-dusk as #e8a860.</p>
+</div>
+</div>
+</div></section>
+
+<section class="band"><div class="wrap two">
+<div>
+<h2>What the tests check</h2>
+<p>113 checks run on every push, on Ubuntu (tmux 3.4, Vim 9.1, Neovim 0.9) and on macOS under its own bash 3.2. <a href="https://github.com/carbonscott/ac/actions">Latest runs</a>.</p>
+<ul class="lim">
+<li><strong>The command, 67 checks:</strong> every rule and list edit, quoted values, symlinked lists kept as symlinks, bad input refused.</li>
+<li><strong>The installer, 19 checks:</strong> a throwaway home, run twice; nothing duplicated, nothing that isn't ac's overwritten.</li>
+<li><strong>End to end, 27 checks:</strong> a real tmux driven through a second tmux, so keys arrive as if typed: the popup in a throwaway Python CLI and in bash, Vim's menu in Vim and Neovim, Normal mode, a split pane, the bottom of the screen, and bash without tmux.</li>
+</ul>
+</div>
+<div>
+<h2>What tmux cannot do</h2>
+<ul class="lim">
+<li>The popup works only inside tmux. Outside it, the Vim plugin and <code>shell/ac.bash</code> still work; other tools get nothing.</li>
+<li>It reads the screen, not the app's buffer, so a word wrapped across two rows can fool it.</li>
+<li>It opens on a key press. Menus that follow your typing need each app's own hook (nvim-cmp, ble.sh for bash).</li>
+<li>In Vim's Normal mode the typed text would run as commands. The router hands Vim the key instead.</li>
+</ul>
+</div>
+</div></section>
+
+<footer class="band foot"><div class="wrap"><p><a href="https://github.com/carbonscott/ac">github.com/carbonscott/ac</a>, MIT licence. The terminal at the top is a mock-up in your browser; the real one runs in tmux.</p></div></footer>
+
+<script>
+{
+const TH=[["parchment","#b9ba62","#35341d"],["paper","#7a8a5e","#f4f1e2"],["sage","#fda541","#434a34"],["abyssal-trench","#4fe3c1","#06101a"],["alpine-milk","#4a90d9","#333940"],["basalt-shore","#7fd8c4","#14181a"],["buttercream-diner","#d1603d","#fbf3dd"],["cathode-amber","#ffb642","#140f08"],["charcoal-atelier","#e05d3a","#161616"],["cinder-peak","#ff6b4a","#151011"],["coastal-linen","#2f8fa6","#faf6ee"],["cobalt-foundry","#4fa8ff","#10151c"],["ember-hollow","#f0955c","#171210"],["glacier-mint","#2aa88a","#2f4640"],["heliotrope-haze","#ff7edb","#14101f"],["ink-meridian","#83a8f2","#101623"],["ivory-gallery","#1a6fd4","#ffffff"],["juniper-smoke","#a9c7ad","#171b18"],["lavender-postcard","#7a5bbf","#f7f4fb"],["merino-dark","#2f81f7","#0d1117"],["merino-light","#0969da","#ffffff"],["midnight-tundra","#8fb8d8","#0e141b"],["misty-forest","#9dc2a0","#131a16"],["moss-cathedral","#8fd48f","#0f1710"],["neon-arcade","#ff4fd8","#0d0d15"],["newsprint-fog","#b3402e","#f2f2f0"],["nocturne-rose","#f27fa5","#191216"],["orchard-breeze","#5da24f","#3a4a35"],["oxblood-library","#d96459","#191012"],["peach-veranda","#e07a4f","#4d3a33"],["petrol-lagoon","#35d0c0","#0c1618"],["phosphor-archive","#58f158","#0a120c"],["polar-aurora","#6ef2b8","#0b1016"],["porcelain-morning","#2277cc","#f7f9fa"],["roasted-umber","#c98a4b","#16110d"],["saffron-nightfall","#ffc247","#131320"],["silver-point-dark","#f4f4f4","#131313"],["silver-point-light","#1a1a1a","#f4f4f4"],["sonoran-dusk","#e8a860","#171412"],["static-noir","#ff3b30","#0a0a0a"],["sunlit-parchment","#b5722a","#f8f2e3"],["terracotta-noon","#c05a35","#f9efe6"],["velvet-dusk","#c9a1f0","#171122"],["whitby-bay","#f7f7ee","#272a38"]];
+const THM=Object.fromEntries(TH.map(t=>[t[0],t]));
+const LIGHT=new Set('alpine-milk buttercream-diner coastal-linen glacier-mint ivory-gallery lavender-postcard merino-light newsprint-fog orchard-breeze peach-veranda porcelain-morning silver-point-light sunlit-parchment terracotta-noon paper parchment sage'.split(' '));
+const CONWAY=new Set(['paper','parchment','sage']);
+const LISTS={themes:TH.map(t=>[t[0],t[1],(LIGHT.has(t[0])?'light':'dark')+', '+(CONWAY.has(t[0])?'Conway':'Rex')]),bg:[['dark','','Vim and tmux use dark colours'],['light','','Vim and tmux use light colours']]};
+const ROW=Object.fromEntries(Object.values(LISTS).flat().map(r=>[r[0],r]));
+const RULEFILE=['# ac rules: which list to offer, by what sits just before the word you are typing.','# First match wins. The context is a bash regex; ac adds the word pattern itself.','# list    context','themes    TERM_THEME=','themes    (^|[[:space:]])theme[[:space:]]+','bg        BG_COLOR='];
+const W8='([A-Za-z0-9._/-]*)$';
+const RULES=[{list:'themes',ln:4,re:new RegExp('TERM_THEME='+W8)},{list:'themes',ln:5,re:new RegExp('(?:^|\\s)theme\\s+'+W8)},{list:'bg',ln:6,re:new RegExp('BG_COLOR='+W8)}];
+const ROWS=13;
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const $=id=>document.getElementById(id);
+for(const tb of document.querySelectorAll('table.stack')){const hd=[...tb.rows[0].cells].map(c=>c.textContent);for(const r of [...tb.rows].slice(1))[...r.cells].forEach((c,i)=>c.dataset.l=hd[i])}
+const scr=$('scr'),kb=$('kb'),tr=$('trace'),note=$('note');
+const FILE=['# ~/.bashrc.local: settings for this machine','alias ll="ls -la"','export EDITOR=nvim','export PAGER=less','','# Theme','export BG_COLOR=dark'];
+let S,W;
+function init(){
+ S={win:0,mode:document.querySelector('input[name=mode]:checked').value,theme:'sonoran-dusk',menu:null,msg:''};
+ W=[{id:'bash',pane:'%0',cmd:'bash',prompt:'bash-5.2$ ',rows:['bash-5.2$ echo $TERM_THEME','sonoran-dusk'],line:'export TERM_THEME=s'},
+  {id:'vim',pane:'%1',cmd:'nvim',prompt:'',file:FILE.slice(),line:'export TERM_THEME=s',vm:'i'},
+  {id:'mytool',pane:'%2',cmd:'python3',prompt:'mytool> ',rows:['bash-5.2$ python3 mytool.py','mytool> show',"mytool received: 'show'"],line:'theme '}];
+}
+const cw=()=>W[S.win];
+function ac(before){for(const r of RULES){const m=before.match(r.re);if(m){const pre=m[m.length-1],all=LISTS[r.list].map(x=>x[0]);return{r,pre,all:all.length,c:all.filter(w=>w.startsWith(pre))}}}return null}
+function fz(q,s){const ix=[];let i=0;for(let j=0;j<s.length&&i<q.length;j++)if(s[j]===q[i]){ix.push(j);i++}return i===q.length?ix:null}
+function kind(w){if(S.mode==='tmux')return'popup';if(S.mode==='app')return{bash:'inline',vim:'pum',mytool:'none'}[w.id];return w.id==='vim'?'pum':'popup'}
+function gutter(n){return String(n).padStart(3)+' '}
+/* screen model: rows of {t:text,cls}, cursor row/col */
+function model(w){
+ if(w.id==='vim'){
+  const L=w.file.concat([w.line]),rows=L.map((t,i)=>({g:gutter(L.length-1-i),t}));
+  const top=Math.max(0,rows.length-(ROWS-1)),vis=rows.slice(top);
+  while(vis.length<ROWS-1)vis.push({tilde:1});
+  const cr=L.length-1-top;let cmd='';
+  if(S.msg)cmd=S.msg;else if(w.vm==='i')cmd='-- INSERT --';
+  vis.push({cmd});return{vis,cr,cc:4+w.line.length,vim:1};
+ }
+ const rows=w.rows.concat([w.prompt+w.line]),top=Math.max(0,rows.length-ROWS);
+ return{vis:rows.slice(top).map(t=>({t})),cr:rows.length-1-top,cc:(w.prompt+w.line).length};
+}
+function render(){
+ const w=cw(),m=model(w);
+ scr.innerHTML=m.vis.map((r,i)=>{
+  if(r.tilde)return'<div class="r tilde">~</div>';
+  if(r.cmd!==undefined)return`<div class="r cmd">${esc(r.cmd)}</div>`;
+  const g=r.g?`<span class="num">${esc(r.g)}</span>`:'',t=r.t;let h;
+  if(i===m.cr){const bar=m.vim&&w.vm==='i',at=m.vim&&!bar?Math.max(0,t.length-1):t.length;
+   h=g+esc(t.slice(0,at))+(bar?'<span class="cur bar"></span>'+esc(t.slice(at)):`<span class="cur">${esc(t[at]||' ')}</span>`+esc(t.slice(at+1)))}
+  else h=g+esc(t);
+  return`<div class="r">${h}</div>`}).join('')+menuHTML(m);
+ const t=THM[S.theme]||['*','#3c9a3c','#000'],sb=$('sbar');sb.style.background=t[1];sb.style.color=t[2];
+ $('wins').innerHTML=W.map((x,i)=>`<button data-w="${i}" aria-current="${i===S.win}">${i}:${x.id}${i===S.win?'*':''}</button>`).join(' ');
+ $('ttl').textContent=`tmux: main, ${w.id==='vim'?'nvim ~/.bashrc.local':w.id}`;
+}
+function menuHTML(m){
+ const M=S.menu;if(!M)return'';
+ const x=M.kind==='inline'?0:M.col,below=m.cr+1,room=(m.vim?ROWS-1:ROWS)-below,n=M.kind!=='pum'?M.shown.length:M.items.length;
+ let cap=Math.min(n,M.kind!=='pum'?7:8),fr=M.kind==='popup'?3:M.kind==='inline'?1:0;if(below+cap+fr>ROWS&&room-fr>=3)cap=room-fr;
+ const y=below+Math.max(cap,1)+fr<=ROWS?below:Math.max(0,m.cr-Math.max(cap,1)-fr),s0=Math.max(0,M.sel-cap+1);
+ const pos=`left:calc(14px + ${x}ch);top:calc(10px + ${y*1.5}em)`;
+ if(M.kind==='pum')return`<div class="pum" style="${pos}">${M.items.slice(s0,s0+cap).map((it,j)=>`<div class="it${j+s0===M.sel?' on':''}"><span>${esc(it)}</span><span class="nt">${esc(ROW[it]?.[2]||'')}</span></div>`).join('')}</div>`;
+ const rows=M.shown.slice(s0,s0+cap).map((o,j)=>{const i=j+s0,t=ROW[o.w];
+  const nm=[...o.w].map((ch,k)=>o.ix.includes(k)?`<b>${esc(ch)}</b>`:esc(ch)).join('');
+  return`<div class="it${i===M.sel?' on':''}"><span class="sw" style="background:${t&&t[1]?t[1]:'transparent'}"></span><span class="nm">${nm}</span><span class="nt">${esc(t?t[2]:'')}</span></div>`}).join('');
+ return`<div class="pop${M.kind==='inline'?' inl':''}" style="${pos}"><div class="q">&gt; ${esc(M.q)}</div>${rows||'<div class="it dim">  0/'+M.items.length+'</div>'}</div>`;
+}
+function setTrace(steps,n){tr.innerHTML=steps.map(s=>`<li class="${s.off?'off':''}${s.warn?' warn':''}"><strong>${s.t}</strong>${s.d}</li>`).join('');if(n!==undefined)note.innerHTML=n}
+function refilter(){const M=S.menu;M.shown=M.items.map(w=>({w,ix:fz(M.q,w)})).filter(o=>o.ix).sort((a,b)=>(a.ix.at(-1)-a.ix[0])-(b.ix.at(-1)-b.ix[0])||a.ix[0]-b.ix[0]);M.sel=Math.min(M.sel,Math.max(0,M.shown.length-1))}
+function trigger(){
+ const w=cw(),k=kind(w),m=model(w);S.msg='';
+ const route=k==='inline'?'Alt-/ goes to bash itself, as there is no tmux binding; <code>shell/ac.bash</code> catches it with <code>bind -x</code>.':S.mode==='app'?`Alt-/ goes straight to ${w.id}; tmux has no binding.`:(k==='pum'?`Router sees <code>${w.cmd}</code> and passes Alt-/ through to Vim. The plugin calls ac and opens Vim's menu with <code>complete()</code>.`:`Router sees <code>${w.cmd}</code> in pane ${w.pane}, so tmux runs <code>ac-popup</code>.`);
+ if(k==='none'){setTrace([{t:'Key',d:route},{t:'Read',d:'mytool reads its own input line. It has no completion, so nothing happens.',warn:1},{t:'ac',d:'never asked',off:1},{t:'Menu',d:'none',off:1},{t:'Insert',d:'nothing',off:1}],'This is why "each app on its own" fails for tools you did not write.');flash();return}
+ let normal='';
+ if(w.id==='vim'&&w.vm!=='i'){
+  if(k==='popup'){
+   setTrace([{t:'Key',d:route},{t:'Read',d:'Vim is in Normal mode. tmux cannot tell; it would type the rest of the word, and Vim would run it as commands (<code>n</code> = next match, <code>o</code> = open a line…).',warn:1},{t:'ac',d:'not asked',off:1},{t:'Menu',d:'none',off:1},{t:'Insert',d:'blocked in this mock',off:1}],'This is why the real binding hands Vim the key. Press i, or switch to Mix.');
+   S.msg='(mock) blocked: tmux would type into Normal mode';render();return}
+  w.vm='i';normal=' In Normal mode the plugin presses <code>a</code> first, to append after the cursor.'}
+ const before=k==='popup'?m.vis[m.cr].g!==undefined?(m.vis[m.cr].g+w.line):(w.prompt+w.line):w.line;
+ const res=ac(before);store(res,before);
+ const read=k==='popup'?`capture-pane row ${m.cr}, cursor column ${m.cc}. Text before the cursor: <code>${esc(before)}</code>${w.id==='vim'?' (the gutter comes along; the rule only looks at the end)':''}`:k==='pum'?`Vim reads its own buffer: <code>${esc(w.line)}</code>.${normal}`:`bash hands <code>_ac_readline</code> the line up to the cursor: <code>${esc(w.line)}</code>`;
+ if(!res){setTrace([{t:'Key',d:route},{t:'Read',d:read},{t:'ac',d:'No rule matches the end of this text. ac exits 1.',warn:1},{t:'Menu',d:'none',off:1},{t:'Insert',d:'nothing',off:1}],'Try ending the line with <code>TERM_THEME=</code>, <code>BG_COLOR=</code> or <code>theme </code>.');flash();return}
+ const brain=`Line ${res.r.ln} of <code>rules</code> matched: <code>${esc(RULEFILE[res.r.ln-1].replace(/ +/,' '))}</code>. <code>lists/${res.r.list}.tsv</code> has ${res.all} words; ${res.c.length} start with <code>${esc(res.pre)||'(empty)'}</code>.`;
+ const col=m.cc-res.pre.length;
+ if(!res.c.length){setTrace([{t:'Key',d:route},{t:'Read',d:read},{t:'ac',d:brain},{t:'Menu',d:k==='pum'?'no match, so the plugin opens nothing':'no match: tmux shows “ac: no match”',off:1},{t:'Insert',d:'nothing',off:1}]);flash();return}
+ if(k!=='pum'&&res.c.length===1){const suf=res.c[0].slice(res.pre.length);w.line+=suf;setTrace([{t:'Key',d:route},{t:'Read',d:read},{t:'ac',d:brain},{t:'Menu',d:'one match, so no menu',off:1},{t:'Insert',d:k==='inline'?`sets <code>READLINE_LINE</code>: the rest, <code>${esc(suf)}</code>, appears at once`:`<code>send-keys -l "${esc(suf)}"</code>, at once`}]);render();return}
+ S.menu={kind:k,pre:res.pre,items:res.c,sel:0,q:res.pre,col,orig:w.line,steps:[{t:'Key',d:route},{t:'Read',d:read},{t:'ac',d:brain}]};
+ if(k!=='pum'){refilter();S.menu.steps.push({t:'Menu',d:k==='inline'?`fzf with <code>--height</code> opens under the prompt, query <code>${esc(res.pre)||'(empty)'}</code>. Typing narrows it, notes included.`:`fzf inside <code>display-popup</code> at column ${col}, row ${m.cr+1}, query <code>${esc(res.pre)||'(empty)'}</code>. Typing narrows it, notes included.`});S.menu.steps.push({t:'Insert',d:'waiting for your pick',off:1})}
+ else{S.menu.steps.push({t:'Menu',d:'Vim\'s own popup menu (pum). Each move puts the match into the line.'});S.menu.steps.push({t:'Insert',d:'Vim inserts it itself; no tmux involved.'});if(res.c.length)w.line=S.menu.orig.slice(0,S.menu.orig.length-res.pre.length)+res.c[0]}
+ setTrace(S.menu.steps,k!=='pum'?'Chips and notes come from <code>lists/themes.tsv</code>, as in the real popup.':'The adapter sees the real buffer, so Normal mode and wrapped lines are no problem.');render();
+}
+function store(res,before){
+ $('st-rules').innerHTML=RULEFILE.map((l,i)=>`<span class="${l[0]==='#'?'c':''}${res&&res.r.ln===i+1?' hit':''}">${esc(l)}</span>`).join('');
+ const L=res?res.r.list:'themes',rows=LISTS[L],hit=res?rows.filter(r=>r[0].startsWith(res.pre)):[],show=(res?hit:rows).slice(0,8);
+ $('st-ln').textContent=`lists/${L}.tsv`;
+ $('st-list').innerHTML=['<span class="c"># word                bar colour   note</span>'].concat(show.map(r=>`<span class="${res?'hit':''}">${esc(r[0].padEnd(20)+' '+(r[1]||'').padEnd(12)+' '+r[2])}</span>`)).concat((res?[hit.length>show.length?`# ${hit.length-show.length} more matches not shown`:'',rows.length>hit.length?`# ${rows.length-hit.length} other rows don't start with "${res.pre}"`:'']:[`# ${rows.length-show.length} more rows`]).filter(Boolean).map(t=>`<span class="c">${esc(t)}</span>`)).join('');
+ const st=$('st-steps');
+ if(!res){st.innerHTML=`<li class="warn"><strong>Find the rule</strong>No line in <code>rules</code> matches the end of <code>${esc(before)}</code>. ac exits 1 and no menu opens.</li><li class="off"><strong>Open its list</strong>skipped</li><li class="off"><strong>Print</strong>nothing</li>`;return}
+ st.innerHTML=`<li><strong>Find the rule</strong>Read <code>rules</code> top to bottom. Line ${res.r.ln} matches the end of <code>${esc(before)}</code>; the word so far is <code>${esc(res.pre)||'(empty)'}</code>.</li><li><strong>Open its list</strong><code>lists/${L}.tsv</code>: keep the rows whose word starts with it, ${hit.length} of ${rows.length}.</li><li><strong>Print</strong>One line each: prefix, word, colour, note, split by tabs. The popup or Vim's menu draws them; fzf also searches the note, so "light" narrows to light themes.</li>`}
+function move(d){const M=S.menu;if(!M)return;const n=M.kind!=='pum'?M.shown.length:M.items.length;if(!n)return;M.sel=(M.sel+d+n)%n;
+ if(M.kind==='pum')cw().line=M.orig.slice(0,M.orig.length-M.pre.length)+M.items[M.sel];render()}
+function accept(){const M=S.menu,w=cw();if(!M)return;
+ if(M.kind!=='pum'){const o=M.shown[M.sel];if(o){const suf=o.w.slice(M.pre.length);w.line+=suf;M.steps[4]={t:'Insert',d:M.kind==='inline'?`sets <code>READLINE_LINE</code>, so bash shows the rest, <code>${esc(suf)}</code>.`:`<code>send-keys -l "${esc(suf)}"</code> types the rest into ${w.id}, as if you had typed it.`}}else M.steps[4]={t:'Insert',d:'no match picked; nothing typed',off:1}}
+ S.menu=null;setTrace(M.steps);render()}
+function cancel(){const M=S.menu;if(!M)return;if(M.kind==='pum')cw().line=M.orig;M.steps[4]={t:'Insert',d:'cancelled; the line is as it was',off:1};S.menu=null;setTrace(M.steps);render()}
+function flash(){scr.animate?.([{background:'#3a2a22'},{background:'transparent'}],{duration:250});render()}
+function enter(){const w=cw();if(S.menu){accept();return}
+ if(w.id==='vim'){if(w.vm==='i'){w.file.push(w.line);w.line=''}render();return}
+ w.rows.push(w.prompt+w.line);const L=w.line.trim();
+ if(w.id==='mytool'){if(L)w.rows.push(`mytool received: '${w.line}'`)}
+ else{let m;if(m=L.match(/^export TERM_THEME=(\S*)$/)){S.theme=m[1];note.innerHTML=THM[m[1]]?`Mock only: here the status bar repaints at once.`:`<code>${esc(m[1])}</code> is not a known theme, so the bar falls back to green.`}
+  else if(/^echo \$TERM_THEME$/.test(L))w.rows.push(S.theme);else if(L&&!/^(export|cd|clear)\b/.test(L))w.rows.push(`bash: ${L.split(' ')[0]}: command not found`);if(L==='clear')w.rows=[]}
+ w.line='';render()}
+function typed(ch){const w=cw(),M=S.menu;S.msg='';
+ if(M){if(M.kind!=='pum'){M.q+=ch;M.sel=0;refilter();render();return}S.menu=null;M.steps[4]={t:'Insert',d:'kept the highlighted match, then went on typing'};setTrace(M.steps)}
+ if(w.id==='vim'&&w.vm!=='i'){if('iaA'.includes(ch))w.vm='i';render();return}
+ w.line+=ch;render()}
+function back(){const w=cw(),M=S.menu;if(M){if(M.kind!=='pum'){M.q=M.q.slice(0,-1);refilter();render();return}cancel()}
+ if(w.id==='vim'&&w.vm!=='i')return;w.line=w.line.slice(0,-1);render()}
+function escKey(){if(S.menu){cancel();return}const w=cw();if(w.id==='vim')w.vm='n';S.msg='';render()}
+kb.addEventListener('keydown',e=>{const k=e.key;
+ if(k==='Tab'||(e.altKey&&e.code==='Slash')){e.preventDefault();S.menu?(S.menu.kind==='pum'?move(1):accept()):trigger();return}
+ if(S.menu&&(k==='ArrowDown'||(e.ctrlKey&&k==='n'))){e.preventDefault();move(1);return}
+ if(S.menu&&(k==='ArrowUp'||(e.ctrlKey&&k==='p'))){e.preventDefault();move(-1);return}
+ if(S.menu&&e.ctrlKey&&k==='y'){e.preventDefault();accept();return}
+ if(S.menu&&e.ctrlKey&&k==='e'){e.preventDefault();cancel();return}
+ if(k==='Enter'){e.preventDefault();enter();return}
+ if(k==='Backspace'){e.preventDefault();back();return}
+ if(k==='Escape'){e.preventDefault();escKey();return}
+ if(e.ctrlKey||e.metaKey||e.altKey)return;
+ if(k.length===1){e.preventDefault();typed(k)}});
+kb.addEventListener('input',()=>{for(const ch of kb.value)typed(ch);kb.value=''});
+$('term').addEventListener('click',e=>{const b=e.target.closest('[data-w]');if(b){S.win=+b.dataset.w;S.menu=null;S.msg='';hint();render()}kb.focus({preventScroll:true})});
+const tap=(id,f)=>$(id).addEventListener('click',()=>{f();kb.focus({preventScroll:true})});
+tap('b-tab',()=>S.menu?(S.menu.kind==='pum'?move(1):accept()):trigger());tap('b-up',()=>move(-1));tap('b-dn',()=>move(1));tap('b-ent',enter);tap('b-esc',escKey);tap('b-reset',boot);
+for(const r of document.querySelectorAll('input[name=mode]'))r.addEventListener('change',()=>{S.mode=r.value;if(S.menu)cancel();hint();render()});
+function hint(){const w=cw(),k=kind(w);const what={popup:'opens the tmux popup at the cursor',pum:'opens Vim\'s own menu (in Normal mode it appends first)',inline:'runs shell/ac.bash, which opens fzf under the prompt',none:'does nothing: this tool has no completion'}[k];
+ $('hint').textContent=`In ${w.id}, Tab (standing in for Alt-/) ${what}. ↑ ↓ choose, Enter accepts, Esc cancels. Switch windows on the status bar.`}
+function clock(){const d=new Date(),p=n=>String(n).padStart(2,'0');$('clock').textContent=`${p(d.getHours())}:${p(d.getMinutes())} ${p(d.getDate())}-${d.toLocaleString('en',{month:'short'})}-${String(d.getFullYear()).slice(2)}`}
+const tick=setInterval(clock,30000);
+function boot(){init();hint();trigger();if(S.menu){const i=S.menu.shown.findIndex(o=>o.w==='sonoran-dusk');if(i>=0)S.menu.sel=i}render()}
+for(const b of document.querySelectorAll('.copy'))b.addEventListener('click',async()=>{try{await navigator.clipboard.writeText($(b.dataset.c).textContent);b.textContent='Copied'}catch(_){b.textContent='Select and copy'}setTimeout(()=>b.textContent='Copy',1600)});
+clock();boot();
+}
+</script>
+</body></html>

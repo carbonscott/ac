@@ -1,0 +1,22 @@
+name: test
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+jobs:
+  linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y tmux fzf neovim vim python3
+      - run: test/run.sh
+  macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: brew install tmux fzf neovim
+      - name: test under macOS's own bash 3.2
+        run: |
+          export PATH="/bin:/usr/bin:$PATH"
+          bash --version | head -1
+          test/run.sh

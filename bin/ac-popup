@@ -1,0 +1,52 @@
+#!/usr/bin/env bash
+# ac-popup PANE [CLIENT]: complete the word before the cursor in a tmux pane.
+# Reads the screen row at the cursor, asks ac, shows the matches in an fzf
+# popup under the word, then types the rest of the pick into the pane.
+# One match is typed straight away, with no popup. ac.tmux binds this to a key.
+pane=${1:?usage: ac-popup PANE [CLIENT]}
+client=${2-}
+
+self=$0                                   # find ac next to this script
+while [ -L "$self" ]; do
+    link=$(readlink "$self")
+    case $link in /*) self=$link ;; *) self=$(dirname "$self")/$link ;; esac
+done
+ac=${AC_BIN:-$(cd "$(dirname "$self")" && pwd)/ac}
+
+msg() { tmux display-message ${client:+-c "$client"} "ac: $1"; }
+
+read -r cx cy pl pt ph ww top < <(tmux display-message -p -t "$pane" \
+    '#{cursor_x} #{cursor_y} #{pane_left} #{pane_top} #{pane_height} #{window_width} #{?#{==:#{status-position},top},1,0}')
+row=$(tmux capture-pane -p -t "$pane" -S "$cy" -E "$cy")
+printf -v row '%-*s' "$cx" "$row"        # capture-pane drops trailing spaces
+out=$("$ac" complete --menu "${row:0:$cx}") || { msg "nothing to complete here"; exit 0; }
+[ -n "$out" ] || { msg "no match"; exit 0; }
+pre=${out%%$'\t'*}
+n=$(printf '%s\n' "$out" | wc -l | tr -d ' ')
+
+if [ "$n" -eq 1 ]; then
+    word=$(printf '%s\n' "$out" | cut -f2)
+else
+    command -v fzf > /dev/null || { msg "fzf is not installed"; exit 0; }
+    tmp=$(mktemp -d "${TMPDIR:-/tmp}/ac.XXXXXX") || exit 0
+    printf '%s\n' "$out" | cut -f2- > "$tmp/in"
+    # Size: the widest row plus border and fzf's pointer; height: border 2,
+    # query 1, separator 1, then up to 8 rows.
+    wide=$(printf '%s\n' "$out" | awk -F'\t' '{ d = $3; gsub(/\033\[[0-9;]*m/, "", d); if (length(d) > m) m = length(d) } END { print m + 0 }')
+    w=$((wide + 7)); [ "$w" -lt 24 ] && w=24; [ "$w" -gt "$ww" ] && w=$ww
+    h=$((n < 8 ? n + 4 : 12))
+    x=$((pl + cx - ${#pre})); [ $((x + w)) -gt "$ww" ] && x=$((ww - w)); [ "$x" -lt 0 ] && x=0
+    # -y is the popup's bottom edge: below the cursor row, or above it if no room.
+    if [ $((cy + 1 + h)) -gt "$ph" ] && [ "$cy" -ge "$h" ]; then
+        y=$((top + pt + cy))
+    else
+        y=$((top + pt + cy + 1 + h))
+    fi
+    printf -v query '%q' "$pre"
+    tmux display-popup -E ${client:+-c "$client"} -t "$pane" -x "$x" -y "$y" -w "$w" -h "$h" \
+        "fzf --ansi --reverse --no-info -d '\t' --with-nth 2 --query=$query < '$tmp/in' > '$tmp/out'"
+    word=$(cut -f1 "$tmp/out" 2> /dev/null)
+    rm -rf "$tmp"
+fi
+[ -n "$word" ] && tmux send-keys -t "$pane" -l "${word:${#pre}}"
+exit 0
