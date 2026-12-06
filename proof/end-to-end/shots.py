@@ -3,6 +3,8 @@
 
     uv run --with playwright python shots.py RUN_DIR
 
+Another proof can import this file, set SHOTS and RUN, and call main().
+
 Reads RUN_DIR/shots/NAME.ansi (tmux capture-pane -e) and NAME.meta (epoch,
 wall-clock time, cursor x y). Each box is found by searching the captured
 text, never by pixel position. Writes RUN_DIR/png/NAME.png at 2x, and
@@ -395,4 +397,5 @@ def main():
         json.dump(meta, f, indent=1)
     print("%d screenshots in %s" % (len(meta), os.path.join(RUN, "png")))
 
-main()
+if __name__ == "__main__":       # proof/text-snippets/shots.py imports this file
+    main()
