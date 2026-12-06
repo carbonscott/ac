@@ -122,7 +122,7 @@ check "ac show for a word prints the word" "sonoran-dusk" "$(ac show themes sono
 ac show text-snippets nope > /dev/null 2>&1; check_rc "ac show of a missing entry" 2 $?
 ac show nolist x > /dev/null 2>&1; check_rc "ac show of a missing list" 2 $?
 
-printf '#!/bin/sh\nprintf "%%s\\n" "$*" >> "%s/editor.log"\nprintf "Check the logs first\\nthen the config\\n" > "$1"\n' "$T" > "$T/ed"; chmod +x "$T/ed"
+printf '#!/bin/sh\nprintf "%%s\\n" "$*" >> "%s/editor.log"\nfor f; do :; done\nprintf "Check the logs first\\nthen the config\\n" > "$f"\n' "$T" > "$T/ed"; chmod +x "$T/ed"
 out=$(EDITOR="$T/ed" ac edit notes first)
 has "ac edit makes a new folder list" "added first to notes" "$out"
 has "...with a hint when no rule offers it" "ac rule add --trigger notes" "$out"
