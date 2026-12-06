@@ -1,0 +1,439 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ac: prompt snippets</title>
+<meta name="description" content="Mock-up: whole prompts become one more list in ac. Type a short name, press Alt-/, and the prompt lands where you type.">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&family=Geist+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+/* VOICE work: a design proposal, the second mock-up for ac, before anything is built
+   IDEA the same sonoran-dusk tmux window as the first mock-up; words and whole prompts go through one path
+   PICTURE a live mock terminal (claude, bash, Vim, a tool with no paste support) with the trace of each key and the rule it hit
+   COLOUR white or near-black ground, warm ink, dusk amber #e8a860 as the one accent; the terminal is always sonoran-dusk
+   TYPE Geist 600 + Geist, Geist Mono inside the terminal and code
+   LAYOUT title across the top; terminal two thirds, trace one third; stacks below 900px */
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#12100e);--ink:light-dark(#1a1612,#efe7dc);--mute:light-dark(#5f574e,#a89c8e);--rule:light-dark(#e7e1d9,#2e2925);--panel:light-dark(#f7f3ee,#1b1815);--amber:#e8a860;--amberink:light-dark(#8a4f12,#f0b878);--tbg:#171412;--tfg:#eadfce;--tdim:#8a7d6f;--warn:light-dark(#a3301b,#f08a74)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Geist,system-ui,sans-serif;overflow-x:clip}
+.band{padding-block:clamp(24px,3.5vw,52px);padding-inline:max(5vw,16px)}
+.wrap{max-width:1240px;margin:0 auto}
+h1{font-size:clamp(32px,4.4vw,48px);line-height:1.05;letter-spacing:-.02em;margin:0 0 14px;text-wrap:balance;font-weight:650}
+h2{font-size:24px;line-height:1.15;letter-spacing:-.01em;margin:0 0 12px;font-weight:620}
+h3{font-size:17px;margin:0 0 6px}
+p{margin:0 0 12px;max-width:70ch}
+.lede{font-size:18px;max-width:68ch}
+code,pre,.mono{font-family:'Geist Mono',ui-monospace,Menlo,monospace}
+code{font-size:.92em;overflow-wrap:anywhere}
+a{color:var(--amberink)}
+.top{border-bottom:1px solid var(--rule);padding-bottom:20px}
+.tag{display:inline-block;font-size:14px;padding:3px 10px;border-radius:99px;background:var(--panel);border:1px solid var(--rule);color:var(--mute);margin-bottom:12px}
+.ctl{display:flex;flex-wrap:wrap;gap:10px 16px;align-items:center;margin-bottom:14px}
+.ctl>span{color:var(--mute);font-size:15px}
+.seg{display:flex;flex-wrap:wrap;border:1px solid var(--rule);border-radius:10px;overflow:hidden}
+.seg label{position:relative;cursor:pointer}
+.seg input{position:absolute;opacity:0}
+.seg span{display:block;padding:10px 14px;min-height:44px;font-size:15px;border-right:1px solid var(--rule)}
+.seg label:last-child span{border-right:0}
+.seg input:checked+span{background:var(--ink);color:var(--bg)}
+.seg input:focus-visible+span{outline:2px solid var(--amber);outline-offset:-3px}
+.ex{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:0 0 12px}
+.ex>span{color:var(--mute);font-size:15px;margin-right:4px}
+.ex button{font:14px 'Geist Mono',monospace;min-height:40px;padding:0 12px;border-radius:8px;border:1px solid var(--rule);background:var(--bg);color:var(--ink);cursor:pointer;white-space:nowrap}
+.ex button[aria-pressed=true]{border-color:var(--amber);background:color-mix(in srgb,var(--amber) 16%,var(--bg))}
+.stage{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,1fr);gap:24px;align-items:start}
+.term{position:relative;background:var(--tbg);color:var(--tfg);border-radius:10px;overflow:hidden;cursor:text}
+.term:focus-within{box-shadow:0 0 0 2px var(--amber)}
+.title{display:flex;gap:7px;align-items:center;padding:9px 12px;background:#221d19;font-size:13px;color:var(--tdim)}
+.title i{width:11px;height:11px;border-radius:50%;background:#3a322b}
+.scr{position:relative;font:15px/1.5 'Geist Mono',ui-monospace,Menlo,monospace;padding:10px 14px;height:calc(17*1.5em + 20px);overflow:hidden}
+.scr>.fill{min-height:calc(17*1.5em);display:flex;flex-direction:column;justify-content:flex-end}
+.scr.top>.fill{justify-content:flex-start}
+.ln{white-space:pre-wrap;overflow-wrap:anywhere;min-height:1.5em}
+.cur{background:var(--tfg);color:var(--tbg)}
+.cur.idle{background:none;outline:1px solid var(--tdim);outline-offset:-1px}
+.dim{color:var(--tdim)}.amb{color:#e8a860}.ps{color:#e8a860}
+.cbox{border:1px solid #6b5e52;border-radius:6px;padding:0 1ch;margin:6px 0 4px;white-space:pre-wrap;overflow-wrap:anywhere}
+.vl{display:flex}.vl .no{flex:none;width:4ch;color:#5a4f45;text-align:right;padding-right:1ch}.vl .tx{flex:1;white-space:pre-wrap;overflow-wrap:anywhere}
+.tilde{color:#5a4f45}
+.mode{position:absolute;left:14px;right:14px;bottom:8px;display:flex;justify-content:space-between;background:var(--tbg)}
+.pop{position:absolute;top:0;left:0;z-index:2;background:var(--tbg);border:1px solid #9c8f80;border-radius:2px;display:grid;grid-template-columns:27ch minmax(0,1fr);width:min(78ch,calc(100% - 8px))}
+.pop .pl{border-right:1px solid #4a4038;padding-bottom:6px}
+.pop .q{padding:0 1ch;border-bottom:1px solid #4a4038;margin-bottom:2px}
+.pop .it{display:flex;gap:1ch;white-space:nowrap;overflow:hidden;align-items:center}
+.pop .it::before{content:'';width:1ch;flex:none}
+.pop .it.on{background:#3a312a}.pop .it.on::before{content:'▌';color:#e8a860}
+.pop .nm{flex:none;width:8ch;overflow:hidden}.pop b{font-weight:600;color:#f0b878}
+.pop .nt,.pum .nt{color:var(--tdim);overflow:hidden;text-overflow:ellipsis}
+.pop .pv{padding:0 1ch;white-space:pre-wrap;overflow-wrap:anywhere;max-height:calc(15*1.5em);overflow:hidden}
+.pop.words{grid-template-columns:minmax(0,1fr);width:min(50ch,calc(100% - 8px))}.pop.words .pl{border-right:0}.pop.words .nm{width:19ch}
+.sw{display:inline-block;width:1.4ch;height:.9em;border-radius:2px;flex:none}
+.ph{color:#e8a860}
+.pop .wn{grid-column:1/-1;border-top:1px solid #4a4038;padding:0 1ch;color:#f08a74}
+.pop.narrow{grid-template-columns:minmax(0,1fr)}.pop.narrow .pl{border-right:0}.pop.narrow .pv{border-top:1px solid #4a4038;max-height:calc(5*1.5em)}
+.pum{position:absolute;top:0;left:0;z-index:2;background:#3b332c;width:34ch}
+.pum .it{display:flex;gap:2ch;padding:0 1ch;white-space:nowrap;overflow:hidden}.pum .nm{flex:none;width:8ch;overflow:hidden}.pum .nt{color:#a99b8b}
+.pum.words{width:36ch}.pum.words .nm{width:19ch}
+.pum .it.on{background:#e8a860;color:#171412}.pum .it.on .nt{color:#3a2a1a}
+.info{position:absolute;top:0;left:0;z-index:2;background:#221d19;border:1px solid #6b5e52;padding:0 1ch;width:min(38ch,calc(100% - 8px));max-height:calc(10*1.5em);overflow:hidden;white-space:pre-wrap;overflow-wrap:anywhere}
+.sbar{display:flex;gap:1.5ch;align-items:center;font:14px/1 'Geist Mono',monospace;padding:0 8px;height:30px;background:#e8a860;color:#171412;overflow:hidden}
+.sbar button{font:inherit;color:inherit;background:none;border:0;padding:0 2px;height:30px;cursor:pointer;white-space:nowrap}
+.sbar button[aria-current=true]{font-weight:600;text-decoration:underline}
+.sbar .clock{margin-left:auto;white-space:nowrap}
+#wins{white-space:nowrap;overflow:hidden}
+#kb{position:absolute;left:0;top:0;width:1px;height:1px;opacity:0;font-size:16px;border:0;padding:0;resize:none}
+.hint{font-size:14px;color:var(--mute);margin:10px 0 8px}
+.pad{display:flex;flex-wrap:wrap;gap:8px}
+.pad button,.copy{font:500 15px Geist,sans-serif;min-height:44px;padding:0 16px;border-radius:8px;border:1px solid var(--rule);background:var(--panel);color:var(--ink);cursor:pointer}
+.pad button:focus-visible,.copy:focus-visible,.sbar button:focus-visible,.ex button:focus-visible{outline:2px solid var(--amber);outline-offset:2px}
+.trace{background:var(--panel);border:1px solid var(--rule);border-radius:10px;padding:18px 18px 8px}
+.trace ol{list-style:none;margin:0;padding:0;counter-reset:s}
+.trace li{counter-increment:s;position:relative;padding:0 0 12px 34px;font-size:15px}
+.trace li::before{content:counter(s);position:absolute;left:0;top:1px;width:22px;height:22px;border-radius:50%;background:var(--amber);color:#171412;font:600 13px/22px Geist,sans-serif;text-align:center}
+.trace li.off{opacity:.45}.trace li.off::before{background:var(--rule);color:var(--mute)}
+.trace li.warn::before{background:#c8371e;color:#fff}
+.trace strong{display:block;font-weight:600}
+.fl{font:600 14px 'Geist Mono',monospace;margin:4px 0 6px;color:var(--mute)}
+pre.rules{background:var(--tbg);color:var(--tfg);border-radius:8px;padding:8px 0;margin:0 0 10px;font-size:12.5px;line-height:1.6;overflow-x:auto}
+pre.rules span{display:block;padding:0 12px;white-space:pre}pre.rules .hit{background:rgba(232,168,96,.25)}pre.rules .c{color:var(--tdim)}
+#note{font-size:14px;color:var(--mute);border-top:1px solid var(--rule);padding-top:10px}
+.scroll{overflow-x:auto}
+table{border-collapse:collapse;width:100%;font-size:15px}
+th,td{text-align:left;vertical-align:top;padding:9px 10px;border-bottom:1px solid var(--rule)}
+th{font-weight:600;border-bottom:1.5px solid var(--ink)}
+.yes{color:light-dark(#2d6a1f,#8fd48f)}.no{color:var(--warn)}
+.two{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:28px}
+.code{position:relative;margin:0 0 18px}
+.code pre{background:var(--tbg);color:var(--tfg);border-radius:10px;padding:14px 16px;margin:0;font-size:13.5px;line-height:1.55;overflow-x:auto}
+.code .copy{position:absolute;top:8px;right:8px;min-height:34px;padding:0 12px;font-size:13px;background:#2a2420;color:#eadfce;border-color:#463c34}
+.code .c{color:var(--tdim)}
+.cap{font-size:14px;color:var(--mute);margin:6px 0 0}
+ol.dec{padding-left:22px;margin:0}ol.dec li{margin-bottom:14px}ol.dec .rec{display:block}ol.dec .alt{display:block;color:var(--mute)}
+ul.lim{padding-left:20px;margin:0}ul.lim li{margin-bottom:8px}
+.foot{border-top:1px solid var(--rule);color:var(--mute);font-size:14px}
+@media(max-width:900px){.stage,.two{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:600px){.scr{font-size:12.5px}.sbar>span:first-child,.sbar .clock{display:none}table{font-size:13px}th,td{padding:6px 4px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:8em;text-align:start}.stack td::before{content:attr(data-l);float:inline-start;width:7.5em;margin-inline-start:-8em;white-space:normal;color:var(--mute)}}
+</style><script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script></head><body>
+<header class="band top"><div class="wrap">
+<span class="tag">Mock-up, approved 2026-12-06, then built · the shipped example list is <code>text-snippets</code>, without the prompts and commit templates drawn here</span>
+<h1>Words and whole prompts, through one key and one model</h1>
+<p class="lede"><strong>A prompt is one more entry in a list, offered by a rule, like your themes.</strong> Type <code>;;</code> and the start of a name, press Alt-/, and the menu shows each prompt's text. The whole prompt lands where you are typing, and nothing is sent until you press Enter. Only the text you pick decides how it goes in: one line is typed, several lines are pasted.</p>
+</div></header>
+
+<section class="band"><div class="wrap">
+<div class="ctl"><span>The pane runs</span>
+<div class="seg" role="radiogroup" aria-label="The pane runs">
+<label><input type="radio" name="win" id="w-claude" value="claude" checked><span>claude</span></label>
+<label><input type="radio" name="win" id="w-bash" value="bash"><span>bash</span></label>
+<label><input type="radio" name="win" id="w-vim" value="vim"><span>Vim</span></label>
+<label><input type="radio" name="win" id="w-mytool" value="mytool"><span>mytool (no paste)</span></label>
+</div></div>
+<div class="ex" id="ex"></div>
+<div class="stage">
+<div>
+<div class="term" id="term">
+<div class="title"><i></i><i></i><i></i><span id="ttl">tmux: main</span></div>
+<div class="scr" id="scr"></div>
+<div class="sbar" id="sbar"><span>[main]</span><span id="wins"></span><span class="clock" id="clock"></span></div>
+<textarea id="kb" aria-label="Terminal input" autocapitalize="off" autocomplete="off" autocorrect="off" spellcheck="false"></textarea>
+</div>
+<p class="hint">Click the terminal and type, or pick a start above. Tab stands in for Alt-/; ↑ ↓ choose; typing narrows the menu; Enter accepts; Esc cancels.</p>
+<div class="pad"><button id="b-tab">Complete</button><button id="b-up" aria-label="Previous match">↑</button><button id="b-dn" aria-label="Next match">↓</button><button id="b-ent">Enter</button><button id="b-esc">Esc</button><button id="b-reset">Reset</button></div>
+</div>
+<aside class="trace" aria-live="polite"><h2>What that key press did</h2><ol id="trace"></ol>
+<p class="fl">ac rules, the rule that matched highlighted</p><pre class="rules" id="rules"></pre>
+<p id="note"></p></aside>
+</div>
+</div></section>
+
+<section class="band"><div class="wrap two">
+<div>
+<h2>One model: lists, rules, entries</h2>
+<p>A list is a file with one entry per row, or a folder with one file per entry. Rules decide which list is offered after which text. Every entry has a name, a text and an optional colour and note; in a file list the text is the name itself.</p>
+<div class="code"><pre>~/.config/ac/
+├── rules
+└── lists/
+    ├── themes.tsv     <span class="c">a file list: one entry per row</span>
+    ├── bg.tsv
+    ├── commit/        <span class="c">a folder list: one entry per file</span>
+    │   ├── fix.md
+    │   ├── feature.md
+    │   └── docs.md
+    └── prompts/
+        ├── review.md  <span class="c">file name = the entry's name</span>
+        ├── release.md <span class="c">first line = its note</span>
+        └── …</pre></div>
+<div class="code"><button class="copy" data-c="c2">Copy</button><pre id="c2">ac add themes harbour-night '#225588' dark, mine  <span class="c"># one line, as today</span>
+ac edit prompts review          <span class="c"># opens it in $EDITOR</span>
+ac add prompts review &lt; x.md    <span class="c"># or text from a file</span>
+ac rule add --trigger prompts ';;'
+ac rule add commit 'git commit -m "'
+ac ls prompts                   <span class="c"># names and first lines</span>
+ac rm prompts review</pre></div>
+<p class="cap"><code>ac edit</code> makes the list a folder if it is new. <code>--trigger</code> means the rule's text is replaced along with the name, so <code>;;re</code> becomes the prompt and the <code>;;</code> goes away.</p>
+</div>
+<div>
+<h2>What changed from the first draft</h2>
+<div class="scroll"><table class="stack"><thead><tr><th>Part</th><th>First draft</th><th>Now</th></tr></thead><tbody>
+<tr><td>Storage</td><td><code>lists/*.tsv</code> and a separate <code>snippets/</code></td><td>all under <code>lists/</code>: a file or a folder</td></tr>
+<tr><td>When it's offered</td><td>rules for words; a fixed <code>;;</code> for snippets</td><td>rules for everything; <code>;;</code> is a trigger rule</td></tr>
+<tr><td>Commands</td><td><code>ac add</code> and <code>ac snip …</code></td><td><code>ac add</code>, <code>ac edit</code>, <code>ac ls</code>, <code>ac rm</code></td></tr>
+<tr><td>Menu</td><td>chips for words; preview for snippets</td><td>one menu; the preview pane opens when an entry's text is longer than its name</td></tr>
+<tr><td>Insert</td><td>two paths</td><td>one, decided by the text: one line is typed, several lines are pasted or joined</td></tr>
+</tbody></table></div>
+<h3 style="margin-top:20px">What one model buys</h3>
+<ul class="lim">
+<li>Prompts tied to context, with no new code: <code>git commit -m "</code> offers the <code>commit</code> templates. Try it in the bash pane.</li>
+<li>Short names for long one-liners: a folder entry <code>gh</code> whose text is a long URL.</li>
+<li>One lookup and one test matrix. Word completion takes the one-line path, so today's 114 checks should pass unchanged.</li>
+</ul>
+</div>
+</div></section>
+
+<section class="band"><div class="wrap">
+<h2>Where several lines of text land</h2>
+<p>One-line text is typed, as word completion does today, so this only matters when an entry's text has newlines. tmux can paste such text as one block with <code>paste-buffer -p</code> (bracketed paste), but only programs that asked for bracketed paste treat it that way. Every other program gets each line as if you had typed it and pressed Enter.</p>
+<div class="scroll"><table class="stack"><thead><tr><th>In the pane</th><th>Takes the paste whole</th><th>What ac does</th><th>How I know</th></tr></thead><tbody>
+<tr><td>bash 5.1 or later</td><td class="yes">yes, bracketed paste is on by default</td><td>pastes it whole, once bash is on your paste list</td><td>tested today on bash 5.2</td></tr>
+<tr><td>macOS <code>/bin/bash</code> 3.2</td><td class="no">no: each line would run as a command</td><td>joins it into one line</td><td>bash's release notes; not run</td></tr>
+<tr><td>Python <code>input()</code> and other plain line readers</td><td class="no">no: each line is sent on its own</td><td>joins it into one line</td><td>tested today</td></tr>
+<tr><td>claude, zsh, fish and other full-screen apps</td><td>expected</td><td>pastes it whole, if on your list</td><td>not tested</td></tr>
+<tr><td>Vim, Neovim</td><td class="yes">no paste: the plugin inserts the lines</td><td>its own menu, with the text in an info popup</td><td>design only</td></tr>
+<tr><td>bash outside tmux (<code>ac.bash</code>)</td><td class="yes">no paste: ac sets the line itself</td><td>the whole text goes into the line</td><td>design only</td></tr>
+</tbody></table></div>
+<p style="margin-top:16px">tmux can't tell whether a pane's program takes pastes: version 3.4 has no format that reports it. So the popup decides by the program's name, from a list you set once. Every program not on it gets one line, so a stray newline never runs a command or sends half a prompt.</p>
+<div class="code"><button class="copy" data-c="c1">Copy</button><pre id="c1"><span class="c"># ~/.tmux.conf, before the run-shell line for ac.tmux</span>
+set -g @ac-paste-apps 'claude bash zsh'</pre></div>
+</div></section>
+
+<section class="band"><div class="wrap two">
+<div>
+<h2>Four choices, all decided as recommended</h2>
+<ol class="dec">
+<li><strong>The trigger for prompts.</strong><span class="rec">Recommended: <code>;;</code> as a trigger rule; any other trigger is one more rule.</span><span class="alt">Or: a second key, such as Alt-;, that opens a list with nothing typed.</span></li>
+<li><strong>Programs not on the paste list.</strong><span class="rec">Recommended: join the text into one line.</span><span class="alt">Or: refuse, with a short message in tmux's status line.</span></li>
+<li><strong>Fill-in fields, such as <code>{file}</code>.</strong><span class="rec">Recommended: none in the first version; the text lands and you edit it.</span><span class="alt">Or: ask for each field before pasting.</span></li>
+<li><strong>Long text in a file list.</strong><span class="rec">Recommended: <code>ac add</code> refuses it and points to <code>ac edit</code>, which keeps it in a folder list.</span><span class="alt">Or: allow <code>\n</code> escapes inside TSV rows.</span></li>
+</ol>
+</div>
+<div>
+<h2>What the build would change</h2>
+<ul class="lim">
+<li><code>bin/ac</code>: folder lists, <code>ac edit</code>, trigger rules, and <code>ac show LIST NAME</code> to print an entry's text for the preview and the insert.</li>
+<li><code>bin/ac-popup</code>: one insert function decided by the text; the preview pane; the paste list.</li>
+<li><code>plugin/ac.vim</code>: the info popup, and putting in several lines on accept.</li>
+<li><code>shell/ac.bash</code>: several lines into the line; the preview pane.</li>
+<li>Tests for each row of the table above, including a tool that takes no pastes, and a new chapter on the proof page.</li>
+</ul>
+<h3 style="margin-top:20px">Checked today, to ground the design</h3>
+<ul class="lim">
+<li>A three-paragraph paste with <code>paste-buffer -p</code> into bash 5.2 stayed in the line. Nothing ran until Enter.</li>
+<li>The same paste into a Python <code>input()</code> loop arrived as three separate inputs: <code>'Review this diff.'</code>, then <code>''</code>, then the next line.</li>
+<li>The format list of tmux 3.4 has flags for cursor, insert, keypad, mouse, origin and wrap modes, but none for bracketed paste.</li>
+</ul>
+</div>
+</div></section>
+
+<footer class="band foot"><div class="wrap">
+<p>A mock-up for <a href="https://github.com/carbonscott/ac">carbonscott/ac</a>: nothing on this page is built yet. The themes are the example list that ships with ac; the prompts and commit templates are samples written for this page. The first mock-up, for word completion, is at <a href="https://carbonscott.github.io/ac/mockups/anywhere-autocomplete/">carbonscott.github.io/ac/mockups</a>.</p>
+</div></footer>
+
+<script>
+{
+const $=id=>document.getElementById(id);
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const THEMES=[["parchment","#b9ba62","light, Conway"],["paper","#7a8a5e","light, Conway"],["sage","#fda541","light, Conway"],["abyssal-trench","#4fe3c1","dark, Rex"],["alpine-milk","#4a90d9","light, Rex"],["basalt-shore","#7fd8c4","dark, Rex"],["buttercream-diner","#d1603d","light, Rex"],["cathode-amber","#ffb642","dark, Rex"],["charcoal-atelier","#e05d3a","dark, Rex"],["cinder-peak","#ff6b4a","dark, Rex"],["coastal-linen","#2f8fa6","light, Rex"],["cobalt-foundry","#4fa8ff","dark, Rex"],["ember-hollow","#f0955c","dark, Rex"],["glacier-mint","#2aa88a","light, Rex"],["heliotrope-haze","#ff7edb","dark, Rex"],["ink-meridian","#83a8f2","dark, Rex"],["ivory-gallery","#1a6fd4","light, Rex"],["juniper-smoke","#a9c7ad","dark, Rex"],["lavender-postcard","#7a5bbf","light, Rex"],["merino-dark","#2f81f7","dark, Rex"],["merino-light","#0969da","light, Rex"],["midnight-tundra","#8fb8d8","dark, Rex"],["misty-forest","#9dc2a0","dark, Rex"],["moss-cathedral","#8fd48f","dark, Rex"],["neon-arcade","#ff4fd8","dark, Rex"],["newsprint-fog","#b3402e","light, Rex"],["nocturne-rose","#f27fa5","dark, Rex"],["orchard-breeze","#5da24f","light, Rex"],["oxblood-library","#d96459","dark, Rex"],["peach-veranda","#e07a4f","light, Rex"],["petrol-lagoon","#35d0c0","dark, Rex"],["phosphor-archive","#58f158","dark, Rex"],["polar-aurora","#6ef2b8","dark, Rex"],["porcelain-morning","#2277cc","light, Rex"],["roasted-umber","#c98a4b","dark, Rex"],["saffron-nightfall","#ffc247","dark, Rex"],["silver-point-dark","#f4f4f4","dark, Rex"],["silver-point-light","#1a1a1a","light, Rex"],["sonoran-dusk","#e8a860","dark, Rex"],["static-noir","#ff3b30","dark, Rex"],["sunlit-parchment","#b5722a","light, Rex"],["terracotta-noon","#c05a35","light, Rex"],["velvet-dusk","#c9a1f0","dark, Rex"],["whitby-bay","#f7f7ee","dark, Rex"]];
+const dir=a=>a.map(([n,t])=>({n,text:t,note:t.split('\n')[0]}));
+const L={
+themes:{path:'lists/themes.tsv',dir:0,e:THEMES.map(([n,c,note])=>({n,text:n,c,note}))},
+bg:{path:'lists/bg.tsv',dir:0,e:[{n:'dark',text:'dark',note:'Vim and tmux use dark colours'},{n:'light',text:'light',note:'Vim and tmux use light colours'}]},
+commit:{path:'lists/commit/',dir:1,e:dir([
+['docs',`docs: what is now explained
+
+Which page, and what was wrong or missing.`],
+['feature',`add: what a user can now do
+
+Why they need it.
+What it changes for existing setups.
+How it is tested.`],
+['fix',`fix: what broke, in a few words
+
+What went wrong, and for whom.
+The cause, with file and line.
+How the fix is tested.`]])},
+prompts:{path:'lists/prompts/',dir:1,e:dir([
+['explain',`Explain how this code works to someone who knows the language but has never seen this repository.
+
+Start from what a user does and follow the call path down, naming the files as you go.
+
+End with the two or three places a newcomer is most likely to break something.`],
+['handoff',`Write a hand-off note that a fresh agent could act on without this conversation.
+
+Say what we are trying to do, what is decided, what we ruled out and why, and the next three steps. Give file paths, not descriptions of files.
+
+Keep it under a page.`],
+['proof',`Prove that this works end to end before you tell me it is done.
+
+Run the real entry points, not only the unit tests, and include at least one case that should fail. Show the commands you ran and their output, with the commit and the time.
+
+Tell me plainly what you did not test.`],
+['release',`Draft release notes for the changes since the last tag.
+
+Group them as Added, Changed and Fixed. One line each, written for someone who uses the tool, not for its developers. Link each line to its pull request.
+
+Put anything that breaks an existing setup first, with the exact command to adapt.
+
+Leave out refactors, test-only changes and CI tweaks.`],
+['repro',`Reproduce the bug before fixing anything.
+
+Write the smallest script or test that fails the same way, run it, and show me its output. Then explain the cause, citing file and line.
+
+Only then propose a fix, and run the same script again to show it passes. If you can't reproduce it in ten minutes, stop and tell me what you tried.`],
+['review',`Review the diff on this branch as a skeptical senior engineer.
+
+Start with the error paths: empty input, a missing file, a slow network, a second run. Then read the tests and tell me which claims in the code they don't cover.
+
+For each problem give the file and line, what goes wrong, and the smallest fix. Rank them by what would hurt a user first.
+
+Don't restyle code that works. If the diff is fine, say so in one line.`]])}};
+const RULES=[
+{list:'themes',ctx:'TERM_THEME=',re:/TERM_THEME=["']?([^\s"'=\\]*)$/},
+{list:'themes',ctx:'(^|[[:space:]])theme[[:space:]]+',re:/(^|\s)theme\s+["']?([^\s"'=\\]*)$/},
+{list:'bg',ctx:'BG_COLOR=',re:/BG_COLOR=["']?([^\s"'=\\]*)$/},
+{list:'commit',ctx:'git commit -m "',re:/git commit -m "([^\s"'=\\]*)$/},
+{list:'prompts',ctx:';;',trig:';;',re:/(^|[\s"']);;([^\s"'=\\]*)$/}];
+const WINS=['claude','bash','vim','mytool'];
+const PASTE={claude:1,bash:1,mytool:0};
+const EX={claude:[';;re',';;'],bash:['claude -p ";;re','git commit -m "','export TERM_THEME=co','export BG_COLOR=l'],vim:[';;re','export TERM_THEME=s'],mytool:[';;re','theme co']};
+const START={
+claude:{log:[['> ','Fix the flaky popup test on macOS.'],['● ','Fixed: the test waits for fzf to draw. 114 of 114 pass.'],['','']],t:';;re'},
+bash:{pre:'~/codes/ac $ ',log:[['~/codes/ac $ ','ac ls prompts'],...L.prompts.e.map(s=>['',s.n.padEnd(9)+(s.note.length>52?s.note.slice(0,51)+'…':s.note)])],t:'claude -p ";;re'},
+vim:{top:['# notes for the agent',''],t:';;re'},
+mytool:{pre:'mytool> ',log:[['$ ','python3 mytool.py'],['mytool> ','hello'],['',"mytool received: 'hello'"]],t:';;re'}};
+let S={win:'claude',w:structuredClone(START),menu:null,steps:[],note:'',rule:-1};
+const scr=$('scr'),tr=$('trace');
+const cw=()=>S.w[S.win];
+const fz=(q,s)=>{let i=0;for(let j=0;j<s.length&&i<q.length;j++)if(s[j]===q[i])i++;return i===q.length};
+const cut=(s,n)=>s.length>n?s.slice(0,n-1)+'…':s;
+const multi=e=>e.text.includes('\n');
+const why={claude:'claude is on your paste list',bash:'bash is on your paste list',mytool:'mytool is not on your paste list'};
+
+function lineHTML(pre,t,cls){return `<div class="ln"><span class="${cls||'ps'}">${esc(pre)}</span>${esc(t)}</div>`}
+function curHTML(){return `<span class="cur${S.menu?' idle':''}" id="cur"> </span>`}
+function screen(){const w=cw();
+ if(S.win==='claude')return w.log.map(([p,t])=>lineHTML(p,t,p.startsWith('●')?'amb':'dim')).join('')+`<div class="cbox"><span class="dim">&gt; </span>${esc(w.t)}${curHTML()}</div>`;
+ if(S.win==='vim'){const Ls=[...w.top,...w.t.split('\n')];let h=Ls.map((t,i)=>`<div class="vl"><span class="no">${i+1}</span><span class="tx">${esc(t)}${i===Ls.length-1?curHTML():''}</span></div>`).join('');
+  for(let i=Ls.length;i<15;i++)h+='<div class="ln tilde">~</div>';
+  return h+`<div class="mode"><span>-- INSERT --</span><span class="dim">${Ls.length},${Ls.at(-1).length+1}  All</span></div>`}
+ return w.log.map(([p,t])=>lineHTML(p,t)).join('')+`<div class="ln"><span class="ps">${esc(w.pre)}</span>${esc(w.t)}${curHTML()}</div>`}
+
+const chip=e=>e.c?`<span class="sw" style="background:${esc(e.c)}"></span>`:'<span class="sw"></span>';
+function menuHTML(){const M=S.menu,s=M.shown[M.sel],long=M.items.some(multi);
+ if(M.kind==='pum'){
+  return `<div class="pum${long?'':' words'}" id="mn">${M.shown.map((x,i)=>`<div class="it${i===M.sel?' on':''}"><span class="nm">${esc(x.n)}</span><span class="nt">${esc(cut(x.note,long?22:16))}</span></div>`).join('')}</div>`+
+  (s&&long?`<div class="info" id="inf"><span class="ph">${esc(L[M.list].path+s.n)}.md · ${s.text.split('\n').length} lines</span>\n${esc(s.text)}</div>`:'')}
+ const nar=scr.clientWidth<600;
+ const list=M.shown.length?M.shown.map((x,i)=>{const nm=x.n.startsWith(M.q)&&M.q?`<b>${esc(M.q)}</b>${esc(x.n.slice(M.q.length))}`:esc(x.n);return `<div class="it${i===M.sel?' on':''}"><span class="nm">${nm}</span>${long?'':chip(x)}<span class="nt">${esc(x.note)}</span></div>`}).join(''):'<div class="it"><span class="nt">no match</span></div>';
+ const pv=long&&s?`<div class="pv"><span class="ph">${esc(s.n)}.md · ${s.text.split('\n').length} lines</span>\n${esc(s.text)}</div>`:(long?'<div class="pv"></div>':'');
+ const wn=long&&!PASTE[S.win]?`<div class="wn">${esc(S.win)} is not on your paste list: the text goes in as one line</div>`:'';
+ return `<div class="pop${long?'':' words'}${nar?' narrow':''}" id="mn"><div class="pl"><div class="q"><span class="amb">&gt;</span> ${esc(M.q)}<span class="cur"> </span></div>${list}</div>${pv}${wn}</div>`}
+
+function place(){const M=S.menu,cur=$('cur'),mn=$('mn');if(!M||!cur||!mn)return;
+ const sr=scr.getBoundingClientRect(),cr=cur.getBoundingClientRect(),W=scr.clientWidth,H=scr.clientHeight,ch=cr.width||9,st=scr.scrollTop;
+ const pw=mn.offsetWidth,ph=mn.offsetHeight;
+ let x=cr.left-sr.left-M.erase*ch-ch;x=Math.max(4,Math.min(x,W-pw-4));
+ let y=cr.bottom-sr.top;if(y+ph>H-4)y=Math.max(0,cr.top-sr.top-ph);
+ mn.style.left=x+'px';mn.style.top=(y+st)+'px';
+ const inf=$('inf');if(inf){const iw=inf.offsetWidth;
+  if(x+pw+iw+2<=W){inf.style.left=(x+pw+2)+'px';inf.style.top=(y+st)+'px'}else{inf.style.left=Math.max(4,Math.min(x,W-iw-4))+'px';inf.style.top=(y+ph+2+st)+'px'}}}
+
+function render(){scr.className='scr'+(S.win==='vim'?' top':'');scr.innerHTML='<div class="fill">'+screen()+'</div>'+(S.menu?menuHTML():'');scr.scrollTop=S.win==='vim'?0:scr.scrollHeight;place();
+ $('ttl').textContent='tmux: main · '+S.win;
+ $('wins').innerHTML=WINS.map((w,i)=>`<button data-w="${w}" aria-current="${w===S.win}">${i+1}:${w}${w===S.win?'*':''}</button>`).join(' ');
+ $('w-'+S.win).checked=true;
+ $('ex').innerHTML='<span>Start from</span>'+EX[S.win].map((t,i)=>`<button data-x="${i}" aria-pressed="${S.ex===i}">${esc(t)}</button>`).join('');
+ tr.innerHTML=S.steps.map(s=>`<li class="${s.off?'off':''}${s.warn?' warn':''}"><strong>${s.h}</strong>${s.d}</li>`).join('');
+ $('rules').innerHTML='<span class="c">  N  LIST     CONTEXT</span>'+RULES.map((r,i)=>`<span class="${i===S.rule?'hit':''}">${String(i+1).padStart(3)}  ${r.list.padEnd(8)} ${esc(r.ctx)}${r.trig?'<span class="c" style="display:inline;padding:0">   trigger</span>':''}</span>`).join('');
+ $('note').innerHTML=S.note}
+
+function refilter(){const M=S.menu;
+ if(M.kind==='pum')M.shown=M.items.filter(x=>x.n.startsWith(M.pre));
+ else{const terms=M.q.toLowerCase().split(/\s+/).filter(Boolean);M.shown=M.items.filter(x=>terms.every(q=>fz(q,(x.n+' '+x.note).toLowerCase())))}
+ M.sel=Math.min(M.sel,Math.max(0,M.shown.length-1))}
+
+function trigger(){const w=cw();
+ if(S.menu){move(1);return}
+ const tail=w.t.split('\n').at(-1);
+ const read={h:'Read',d:(S.win==='vim'?'the plugin reads the line up to the cursor':'<code>capture-pane</code> gives the text before the cursor')+`: <code>${esc(cut(tail.slice(-28),28)||' ')}</code>`};
+ let ri=-1,m=null;for(let i=0;i<RULES.length&&!m;i++){m=tail.match(RULES[i].re);if(m)ri=i}
+ S.rule=ri;
+ if(!m){S.steps=[read,{h:'Rule',d:'no rule matches, so nothing is offered; tmux shows a short message',warn:1}];S.note='';render();return}
+ const r=RULES[ri],lst=L[r.list],pre=m[m.length-1],items=lst.e.filter(e=>e.n.startsWith(pre)),N=lst.e.length;
+ const rule={h:'Rule',d:`rule ${ri+1} offers <code>${r.list}</code> after <code>${esc(r.ctx)}</code>`+(r.trig?`. It is a trigger rule, so <code>${esc(r.trig)}</code> is replaced too.`:'')};
+ const look={h:'Lookup',d:(pre?`${items.length} of ${N} entries start with <code>${esc(pre)}</code>`:`all ${N} entries, since no name is typed yet`)+`, from <code>${lst.path}</code>, ${lst.dir?'a folder list: one file per entry':'a file list: one row per entry'}`};
+ if(!items.length){S.steps=[read,rule,{h:'Lookup',d:`no entry in <code>${r.list}</code> starts with <code>${esc(pre)}</code>; tmux shows a short message`,warn:1}];S.note='';render();return}
+ const M={kind:S.win==='vim'?'pum':'pop',list:r.list,pre,q:pre,erase:pre.length+(r.trig?r.trig.length:0),trig:r.trig,items,shown:items,sel:0};
+ const long=items.some(multi);
+ S.steps=[read,rule,look];
+ if(items.length===1&&!long){S.menu=M;S.steps.push({h:'Menu',d:'one match with one line of text, so no menu'});accept();return}
+ S.menu=M;refilter();
+ S.steps.push(M.kind==='pum'?{h:'Menu',d:'Vim\'s own menu'+(long?'; the info popup beside it shows the whole text':', with each note')}:
+  long?{h:'Menu',d:'fzf in a tmux popup, with a preview pane because these entries\' text is longer than their names. Even one such match opens the menu.'}:{h:'Menu',d:'fzf in a tmux popup, with each colour chip and note'},
+  {h:'Insert',d:'waiting: Enter puts the text in',off:1},{h:'Send',d:'yours: nothing is sent for you',off:1});
+ S.note=long?'Typing narrows the menu by name and first line.':'Typing narrows the menu by name and note.';render()}
+
+function move(d){const M=S.menu;if(!M||!M.shown.length)return;M.sel=(M.sel+d+M.shown.length)%M.shown.length;render()}
+
+function accept(){const M=S.menu,w=cw(),e=M.shown[M.sel];if(!e){cancel();return}
+ const base=w.t.slice(0,w.t.length-M.erase),gone=`<code>${esc((M.trig||'')+M.pre)}</code>`,n=e.text.split('\n').length,i=S.steps.length;
+ let d,warn=0;
+ if(M.kind==='pum'){w.t=base+e.text;d=multi(e)?`the plugin replaces ${gone} with ${n} lines`:`Vim's menu puts in <code>${esc(e.text)}</code>`}
+ else if(!multi(e)){w.t=base+e.text;d=M.trig?`one line of text: erases ${gone}, then types it with <code>send-keys -l</code>`:`one line of text: types the rest of the word, <code>${esc(e.text.slice(M.pre.length))}</code>, with <code>send-keys -l</code>`}
+ else if(PASTE[S.win]){w.t=base+e.text;d=`${n} lines of text: ${M.erase?`erases ${gone} (${M.erase} × BSpace), then`:'nothing to erase, so straight to'} <code>paste-buffer -p</code>, one bracketed paste, because ${why[S.win]}`}
+ else{const one=e.text.replace(/\s*\n+\s*/g,' ');w.t=base+one;d=`${n} lines of text: ${M.erase?`erases ${gone}, then`:'nothing to erase, so it'} types it joined into one line (${one.length} characters), because ${why[S.win]}`;warn=1}
+ S.steps=S.steps.filter(s=>s.h!=='Insert'&&s.h!=='Send');
+ S.steps.push({h:'Insert',d,warn},{h:'Send',d:S.win==='vim'?'nothing to send: the text is in the buffer':'nothing sent: edit it, then Enter is yours'});
+ S.menu=null;S.note=S.win==='bash'&&(w.t.match(/"/g)||[]).length%2?'The text sits inside the open quote. Type <code>"</code> and press Enter to run it.':'';render()}
+
+function cancel(){if(!S.menu)return;S.steps=S.steps.filter(s=>s.h!=='Send').map(s=>s.h==='Insert'?{h:'Insert',d:'cancelled: the line is as it was',off:1}:s);S.menu=null;render()}
+
+function enter(){const w=cw();if(S.menu){accept();return}
+ if(S.win==='vim'){w.t+='\n';render();return}
+ if(!w.t.trim()){render();return}
+ const n=w.t.split('\n').length;
+ if(S.win==='claude'){w.log.push(['> ',cut(w.t.split('\n')[0],60)+(n>1?` (+${n-1} lines)`:'')],['● ','The mock stops here: the whole prompt went as one message.'],['',''])}
+ else if(S.win==='bash'){if((w.t.match(/"/g)||[]).length%2){S.note='bash would wait for the closing quote: type <code>"</code>, then Enter.';render();return}
+  w.log.push([w.pre,w.t],['',n>1?`# the mock stops here: bash runs the command with all ${n} lines as one argument`:'# the mock stops here'])}
+ else{w.log.push([w.pre,w.t],['',`mytool received: '${cut(w.t,44)}' (${w.t.length} characters)`])}
+ w.t='';S.steps=[];S.rule=-1;S.ex=-1;S.note='Sent. Pick a start above, or Reset.';render()}
+
+function typed(ch){const M=S.menu,w=cw();S.ex=-1;
+ if(M&&M.kind==='pop'){M.q+=ch;refilter();render();return}
+ w.t+=ch;if(M){if(/[^\s"'=\\]/.test(ch)){M.pre+=ch;M.erase++;refilter();if(!M.shown.length)S.menu=null}else S.menu=null}render()}
+function back(){const M=S.menu,w=cw();S.ex=-1;
+ if(M&&M.kind==='pop'){M.q=M.q.slice(0,-1);refilter();render();return}
+ w.t=w.t.slice(0,-1);if(M){if(M.pre){M.pre=M.pre.slice(0,-1);M.erase--;refilter()}else S.menu=null}render()}
+function escKey(){if(S.menu)cancel();else render()}
+function useEx(i){const w=cw(),t=EX[S.win][i];
+ if(S.win==='vim'){const Ls=w.t.split('\n');Ls[Ls.length-1]=t;w.t=Ls.join('\n')}else w.t=t;
+ S.ex=i;S.menu=null;trigger()}
+function show(win){S.win=win;S.menu=null;S.steps=[];S.note='';S.ex=0;useEx(0)}
+function reset(){S.w=structuredClone(START);S.menu=null;S.ex=0;useEx(0)}
+
+const kb=$('kb');
+$('term').addEventListener('click',e=>{const b=e.target.closest('[data-w]');if(b){show(b.dataset.w);return}kb.focus({preventScroll:true})});
+$('ex').addEventListener('click',e=>{const b=e.target.closest('[data-x]');if(b)useEx(+b.dataset.x)});
+kb.addEventListener('keydown',e=>{const k=e.key;
+ if(k==='Tab'){e.preventDefault();trigger()}else if(k==='ArrowDown'){e.preventDefault();move(1)}else if(k==='ArrowUp'){e.preventDefault();move(-1)}
+ else if(k==='Enter'){e.preventDefault();enter()}else if(k==='Escape'){e.preventDefault();escKey()}else if(k==='Backspace'){e.preventDefault();back()}});
+kb.addEventListener('input',()=>{for(const ch of kb.value)typed(ch);kb.value=''});
+$('b-tab').onclick=trigger;$('b-up').onclick=()=>move(-1);$('b-dn').onclick=()=>move(1);$('b-ent').onclick=enter;$('b-esc').onclick=escKey;$('b-reset').onclick=reset;
+document.querySelectorAll('input[name=win]').forEach(r=>r.addEventListener('change',()=>show(r.value)));
+document.querySelectorAll('.copy').forEach(b=>b.addEventListener('click',()=>{const t=$(b.dataset.c).textContent;navigator.clipboard?.writeText(t).then(()=>{b.textContent='Copied';setTimeout(()=>b.textContent='Copy',1500)},()=>{b.textContent='Select and copy'})}));
+const clock=()=>{const d=new Date(),p=n=>String(n).padStart(2,'0');$('clock').textContent=`${p(d.getHours())}:${p(d.getMinutes())} ${p(d.getDate())}-${d.toLocaleString('en',{month:'short'})}-${String(d.getFullYear()).slice(2)}`};
+clock();setInterval(clock,30000);
+const ro=new ResizeObserver(()=>render());ro.observe(scr.parentElement);
+S.ex=0;trigger();
+if(S.menu){const i=S.menu.shown.findIndex(x=>x.n==='review');if(i>=0){S.menu.sel=i;render()}}
+}
+</script>
+</body></html>

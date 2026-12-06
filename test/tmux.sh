@@ -10,7 +10,7 @@ T=$(mktemp -d)
 cleanup() { tmux -L out kill-server 2> /dev/null; tmux -L in kill-server 2> /dev/null; rm -rf "$T"; }
 trap cleanup EXIT
 unset TMUX TMUX_PANE
-export TMUX_TMPDIR=$T HOME=$T/home AC_HOME=$T/store PATH="$ROOT/bin:$PATH"
+export TMUX_TMPDIR=$T HOME=$T/home AC_HOME=$T/store PATH="$ROOT/bin:$PATH" MYTOOL_LOG=$T/mytool.log
 mkdir -p "$HOME"
 ac init --example > /dev/null
 echo "# $(tmux -V), fzf $(fzf --version | cut -d' ' -f1), $(bash --version | head -1 | sed 's/ (.*//')"
@@ -25,7 +25,9 @@ tmux -L in -f "$T/in.conf" new-session -d -s t -x 100 -y 24 -n base "sleep 99999
 tmux -L out -f /dev/null new-session -d -s o -x 100 -y 25 "tmux -L in attach -t t"
 IN() { tmux -L in "$@"; }
 key() { tmux -L out send-keys -t o "$@"; }       # as if typed
-typ() { tmux -L out send-keys -t o -l "$1"; }    # literal text, as if typed
+typ() { # literal text, as if typed; tmux reads a final ; as a separator
+    case $1 in *';') tmux -L out send-keys -t o -l "${1%;}\\;" ;; *) tmux -L out send-keys -t o -l "$1" ;; esac
+}
 screen() { tmux -L out capture-pane -p -t o; }   # what the person sees
 pane() { IN capture-pane -p -t "$1"; }
 until_has() { # what pattern: wait up to 10 s for the text
@@ -113,6 +115,59 @@ typ li; until_has screen "> li"; key Enter; until_gone "┌"; until_line t:sh '$
 typ '"'; key Enter; typ 'echo "got:$BG_COLOR"'; key Enter
 until_has pane 'got:light' t:sh && ok "bash: a quoted value, picked from two" || not_ok "bash: a quoted value, picked from two" "$(pane t:sh | grep -v '^ *$' | tail -3)"
 
+# --- text snippets through the popup ----------------------------------------
+lorem=$(ac show text-snippets lorem)
+lorem1=$(printf '%s\n' "$lorem" | awk '{ gsub(/^[ \t]+|[ \t]+$/, "") } $0 != "" { s = s (s == "" ? "" : " ") $0 } END { printf "%s", s }')
+IN select-window -t t:tool
+typ 'theme merino'; until_line t:tool 'mytool> theme merino'
+key M-/; until_has screen "merino-dark"; typ dark; until_has screen "> merinodark"; key Enter; until_gone "┌"
+until_line t:tool "mytool> theme merino-dark" && ok "a pick whose rest starts with - is typed" || not_ok "a pick whose rest starts with - is typed" "$(cur t:tool)"
+key Enter
+typ 'stamp: ;;da'; until_line t:tool 'mytool> stamp: ;;da'
+key M-/
+until_line t:tool "mytool> stamp: date '+%Y-%m-%d %H:%M:%S %Z'" && ok "trigger, one match of one line: put in at once, ;; and all replaced" || not_ok "trigger, one match of one line: put in at once, ;; and all replaced" "$(cur t:tool)"
+screen | grep -qF "┌" && not_ok "...with no popup" || ok "...with no popup"
+key Enter
+typ ';;lo'; until_line t:tool 'mytool> ;;lo'
+key M-/
+until_has screen "Duis aute irure" && ok "one match of several lines opens the popup, with a preview" || not_ok "one match of several lines opens the popup, with a preview" "$(screen | grep -v '^ *$' | tail -8)"
+key Enter; until_gone "┌"
+until_has pane "laborum." t:tool
+: > "$MYTOOL_LOG"; key Enter
+until_has pane "received: 'Lorem" t:tool; sleep 0.3
+check "a program not on the paste list gets the text joined into one line" "$lorem1" "$(cat "$MYTOOL_LOG")"
+check "...as one input, not seven" 1 "$(wc -l < "$MYTOOL_LOG" | tr -d ' ')"
+typ ';;'; until_line t:tool 'mytool> ;;'
+key M-/; until_has screen "bash-script"
+has "the trigger alone lists every snippet" "date-stamp" "$(screen)"
+has "...with each first line as its note" "#!/usr/bin/env bash" "$(screen | grep bash-script)"
+key Escape; until_gone "┌"
+check "...and Esc leaves the line as it was" "mytool> ;;" "$(cur t:tool)"
+key C-u; key Enter
+
+# bash 5.1 and later take a bracketed paste whole; older bash gets one line.
+win snip "env PS1='$ ' bash --norc --noprofile"
+until_has screen '$ '
+bv=$(bash -c 'echo $((BASH_VERSINFO[0] * 100 + BASH_VERSINFO[1]))')     # the pane runs this bash
+typ "printf '%s' \";;lo"; until_line t:snip "\$ printf '%s' \";;lo"
+key M-/; until_has screen "Duis aute irure"; key Enter; until_gone "┌"
+until_has screen "laborum."
+typ "\" > '$T/bash-paste.txt'"; key Enter
+until_has pane '$ ' t:snip; sleep 0.3
+if [ "${bv:-0}" -ge 501 ]; then
+    check "bash $bv: the text is pasted whole, every line kept" "$lorem" "$(cat "$T/bash-paste.txt" | tr '\r' '\n')"
+    check "...and nothing ran before Enter" 0 "$(pane t:snip | grep -c 'command not found')"
+else
+    check "bash $bv: older bash gets the text joined into one line" "$lorem1" "$(cat "$T/bash-paste.txt")"
+fi
+IN set -g @ac-paste-apps 'none'
+key C-l; until_line t:snip '$'
+typ "printf '%s' \";;lo"; until_line t:snip "\$ printf '%s' \";;lo"
+key M-/; until_has screen "Duis aute irure"; key Enter; until_gone "┌"; until_has screen "laborum."
+typ "\" > '$T/bash-join.txt'"; key Enter; until_has pane '$ ' t:snip; sleep 0.3
+check "@ac-paste-apps 'none': joined, even in bash" "$lorem1" "$(cat "$T/bash-join.txt")"
+IN set -gu @ac-paste-apps
+
 # --- Vim and Neovim: tmux hands them the key; the plugin opens Vim's menu ----
 editor_tests() { # name command
     local name=$1 cmd=$2 f="$T/$1.sh"
@@ -135,6 +190,31 @@ editor_tests() { # name command
     key '$'; key M-/; until_has screen "BG_COLOR=light"; key Escape; typ ':wq'; key Enter
     sleep 0.5
     check "$name: in Normal mode Alt-/ appends and completes" "export BG_COLOR=light" "$(cat "$f")"
+
+    : > "$f"
+    win "$name-t" "$cmd -i NONE -n --cmd 'set rtp^=$ROOT' -c 'runtime plugin/ac.vim' -c \"call writefile([&completeopt], '$T/$name.cot0')\" '$f'"
+    until_has screen "~"
+    key i; typ 'Notes: ;;lo'; until_has screen 'Notes: ;;lo'
+    key M-/
+    until_has screen "lorem" && ok "$name: a snippet trigger opens Vim's menu" || not_ok "$name: a snippet trigger opens Vim's menu" "$(screen | head -5)"
+    if [ "$name" = vim ] || nvim --version 2> /dev/null | head -1 | grep -qE 'v0\.(1[0-9]|[2-9][0-9])|v[1-9]'; then
+        until_has screen "Duis aute" && ok "$name: ...with the text in a popup beside it" || not_ok "$name: ...with the text in a popup beside it" "$(screen | head -12)"
+    fi
+    printf '%s\n' "$(screen | head -12)" > "$T/$name.snipmenu"
+    key Enter; sleep 0.3
+    key Escape; typ ":call writefile([&completeopt], '$T/$name.cot')"; key Enter
+    typ ':wq'; key Enter; sleep 0.5
+    check "$name: Enter puts in every line, in place of ;;lo" "Notes: $lorem" "$(cat "$f")"
+    check "$name: ...and puts completeopt back" "$(cat "$T/$name.cot0")" "$(cat "$T/$name.cot")"
+
+    printf 'say  end\n' > "$f"
+    win "$name-u" "$cmd -i NONE -n --cmd 'set rtp^=$ROOT' -c 'runtime plugin/ac.vim' '$f'"
+    until_has screen "say  end"
+    key 0; key f; key Space; key a; typ ';;da'; until_has screen 'say ;;da end'
+    key M-/; until_has screen "date-stamp" || not_ok "$name: the menu opened mid-line" "$(screen | head -4)"
+    key C-y; sleep 0.3
+    typ 'X'; key Escape; typ ':wq'; key Enter; sleep 0.5
+    check "$name: CTRL-Y: one line of text mid-line, the cursor after it" "say date '+%Y-%m-%d %H:%M:%S %Z'X end" "$(cat "$f")"
 }
 if command -v nvim > /dev/null; then
     editor_tests nvim "nvim -u NONE"
@@ -170,6 +250,13 @@ until_line t:plain 'export TERM_THEME=s' && screen | grep -q '^export TERM_THEME
 typ 'ilver-point-l'; until_line t:plain 'export TERM_THEME=silver-point-l'; key Enter; until_line t:plain '$ export TERM_THEME=silver-point-light'
 key Enter; typ 'echo "got:$TERM_THEME"'; key Enter
 until_has pane 'got:silver-point-light' t:plain && ok "ac.bash: the pick lands in the line" || not_ok "ac.bash: the pick lands in the line" "$(pane t:plain | grep -v '^ *$' | tail -3)"
+key C-l; until_line t:plain '$'
+typ 'printf "%s" ";;lo'; until_line t:plain '$ printf "%s" ";;lo'
+key M-/
+until_has screen "Duis aute irure" && ok "ac.bash: a snippet of several lines opens fzf with a preview" || not_ok "ac.bash: a snippet of several lines opens fzf with a preview" "$(screen | grep -v '^ *$' | tail -8)"
+key Enter; until_has screen "laborum."
+typ "\" > '$T/plain.txt'"; key Enter; until_has pane '$ ' t:plain; sleep 0.3
+check "ac.bash: the whole text goes into the line, ;;lo replaced" "$lorem" "$(cat "$T/plain.txt")"
 IN run-shell "$ROOT/ac.tmux"
 
 for m in "$T"/*.modeline; do [ -f "$m" ] && printf '# %s mode line during the menu: %s\n' "$(basename "$m" .modeline)" "$(cat "$m")"; done

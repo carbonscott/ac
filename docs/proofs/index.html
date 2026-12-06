@@ -27,6 +27,8 @@ pre{margin:0;background:var(--panel);border:1px solid var(--rule);border-radius:
 <header style="display:grid;gap:12px"><h1>Proofs</h1>
 <p class="mute">Evidence that ac works. Each page holds one unedited recording with chapters, annotated screenshots you can click to zoom, checks of expected against measured, and a read-back by code that is not ac's. Newest first.</p></header>
 <ul class="cards">
+<li class="card"><a class="go" href="2026-12-06-text-snippets/"><span class="meta">2026-12-06 · commit 6479ca3 · pull request #1 · <span class="chip">PASS</span> · 2 findings, both fixed</span><h2>Text snippets: whole texts through one key, in Claude Code too</h2>
+<span class="mute">One take, screenshots only: <code>ac edit</code> and <code>ac add &lt; file</code>; <code>;;</code> in a Python CLI that takes no paste (joined into one line), bash 5.2 (pasted whole), Vim 9.1 and Neovim 0.9 (every line put in), bash outside tmux, and Claude Code, whose own transcript holds the 4-line prompt exactly. 195 checks here, 196 and 189 in CI. One file, 5.9 MB.</span></a></li>
 <li class="card"><a class="go" href="2026-12-06-end-to-end/"><span class="meta">2026-12-06 · commit cb06a1c · <span class="chip">PASS</span> · 4 findings, all fixed</span><h2>End to end: bash, Vim, Neovim and a throwaway CLI</h2>
 <span class="mute">One take in a real tmux: the installer, the store editor, the popup in a Python CLI with no completion (fuzzy pick, one match, no rule, Esc, bottom row, split pane), bash in and outside tmux, Neovim 0.9 and Vim 9.1. 114 checks here and in CI on Ubuntu and macOS. One file, 4.5 MB.</span></a></li>
 </ul>
