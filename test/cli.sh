@@ -113,6 +113,7 @@ check "a word with no trigger keeps four fields" "4" "$(ac complete 'export TERM
 ac complete 'a;;b' > /dev/null; check_rc "a trigger inside a word does not fire" 1 $?
 check "...but one after a quote does" "lorem" "$(ac complete 'say ";;lo' | cut -f2)"
 check "...and one after = does" "lorem" "$(ac complete 'X=;;lo' | cut -f2)"
+check "...and one after a no-break space, as in Claude Code's prompt" "lorem" "$(ac complete "$(printf '\342\235\257\302\240;;lo')" | cut -f2)"
 out=$(ac complete ';;*'); check_rc "a glob character in the prefix is literal" 0 $?
 check "...and matches nothing" "" "$out"
 menu=$(ac complete --menu ';;b')

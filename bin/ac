@@ -197,6 +197,8 @@ cmd_complete() {
     [ $# -eq 1 ] || die "usage: ac complete [--menu] TEXT"
     need_store
     local text=$1 n list ctx kind re pre trig
+    # A no-break space ends a word too: Claude Code's prompt is "❯" and one.
+    text=${text//$'\302\240'/ }
     while IFS=$'\t' read -r n list ctx kind; do
         if [ "$kind" = trigger ]; then
             # A trigger rule: the word being typed starts with the trigger.
