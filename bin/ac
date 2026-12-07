@@ -269,7 +269,10 @@ cmd_run() {
     first=''
     IFS= read -r first < "$f"
     # Job control puts the program and the timer in process groups of their
-    # own, so a timeout ends the program's children too.
+    # own, so a timeout ends the program's children too. bash 3.2 reports
+    # each ended job ("Terminated") on stderr: keep that quiet until both are
+    # reaped.
+    exec 3>&2 2> /dev/null
     set -m
     case $first in
         '#!'*) "$f" "$@" ;;
@@ -281,7 +284,9 @@ cmd_run() {
     set +m
     wait "$pid"
     rc=$?
-    kill -TERM -"$w" 2> /dev/null
+    kill -TERM -"$w"
+    wait "$w"
+    exec 2>&3 3>&-
     if [ -e "$tmp/late" ]; then
         rm -rf "$tmp"
         printf 'ac: %s timed out after %s s\n' "$name" "$secs" >&2
