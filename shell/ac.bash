@@ -105,7 +105,7 @@ _ac_choose() {
         preview=(--height=16 "--preview=case {6} in run) printf '\\033[33m▶ runs when picked, in %s\\033[0m\\n\\n' \"\$AC_DIR\" ;; menu) printf '\\033[36m≡ a menu: picked, it runs in %s and offers what it prints\\033[0m\\n\\n' \"\$AC_DIR\" ;; esac; $(printf '%q' "$(command -v ac)") show $list {1}" --preview-window=right,60%,wrap)
     fi
     pick=$(printf '%s\n' "$out" | cut -f2- |
-        AC_DIR=${PWD/#$HOME/\~} SHELL=/bin/sh fzf --ansi --height=12 --reverse --no-info -d '\t' --with-nth 2 \
+        AC_DIR=${PWD/#$HOME/\~} SHELL=/bin/sh fzf --ansi --height=12 --reverse --no-info --tiebreak=index -d '\t' --with-nth 2 \
             --prompt="${before:-> }" --query="$pre" "${preview[@]}")
     [ -n "$pick" ]
 }

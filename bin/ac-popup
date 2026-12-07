@@ -232,7 +232,9 @@ choose() { # start
     else
         y=$((top + pt + cy + 1 + h))
     fi
-    printf 'export SHELL=/bin/sh AC_DIR=%q\nexec fzf --ansi --reverse --no-info -d %q --with-nth 2 --query=%q%s < %q > %q\n' \
+    # --tiebreak=index: among equally good matches, the list's own order, so a
+    # menu that prints newest first stays so (fzf's default puts the shortest first).
+    printf 'export SHELL=/bin/sh AC_DIR=%q\nexec fzf --ansi --reverse --no-info --tiebreak=index -d %q --with-nth 2 --query=%q%s < %q > %q\n' \
         "${dir/#$HOME/\~}" '\t' "$pre" "$preview" "$tmp/in" "$tmp/out" > "$tmp/run"
     tmux display-popup -E ${client:+-c "$client"} -t "$pane" -x "$x" -y "$y" -w "$w" -h "$h" "bash '$tmp/run'"
     pick=$(cat "$tmp/out" 2> /dev/null)

@@ -40,6 +40,7 @@ printf '#!/bin/sh\n# slow, then two choices\nsleep 2; printf "alpha\\t\\tthe fir
 printf '#!/bin/sh\n# never ends\nsleep 30\n' | ac add --menu text-snippets hang > /dev/null
 printf '#!/bin/sh\necho "no hosts file" >&2; exit 2\n' | ac add --menu text-snippets broken > /dev/null
 printf '#!/bin/sh\nprintf "%%s\\n" "${PWD##*/}"\n' | ac add --menu text-snippets cwd > /dev/null
+printf '#!/bin/sh\n# its own order: the longer name first\nprintf "sync-all\\nsync\\n"\n' | ac add --menu text-snippets order > /dev/null
 ac rule add text-snippets/ssh '(^|[[:space:]])ssh[[:space:]]+' > /dev/null
 echo "# $(tmux -V), fzf $(fzf --version | cut -d' ' -f1), $(bash --version | head -1 | sed 's/ (.*//')"
 command -v nvim > /dev/null && echo "# $(nvim --version | head -1)"
@@ -127,8 +128,8 @@ expect=$(IN display -p -t "$right" '#{e|-:#{e|+:#{pane_left},#{cursor_x}},2}')
 key M-/; until_has screen "saffron-nightfall"
 col=$(screen | python3 -c 'import sys; print(next(l.index("┌") for l in sys.stdin if "┌" in l))')
 check "in a split, the popup starts under the word" "$expect" "$col"
-key Enter; until_gone "┌"; until_line "$right" "mytool> theme saffron-nightfall"; key Enter
-until_has pane "received: 'theme saffron-nightfall'" "$right" && ok "...and types into the right pane" || not_ok "...and types into the right pane" "$(pane "$right" | grep -v '^ *$' | tail -2)"
+key Enter; until_gone "┌"; until_line "$right" "mytool> theme sage"; key Enter
+until_has pane "received: 'theme sage'" "$right" && ok "...and types into the right pane, the list's first match" || not_ok "...and types into the right pane, the list's first match" "$(pane "$right" | grep -v '^ *$' | tail -2)"
 
 # --- bash, through tmux ------------------------------------------------------
 win sh "env PS1='$ ' bash --norc --noprofile"
@@ -267,6 +268,9 @@ typ 'sh'; until_has screen "> ssh"; key Enter
 until_has screen "build.example.org" && ok "...picked, it runs, and its choices open in its place" || not_ok "...picked, it runs, and its choices open in its place" "$(screen | grep -v '^ *$' | tail -8)"
 typ 'lab'; until_has screen "> lab"; key Enter; until_gone "┌"
 until_line t:tool 'mytool> lab' && ok "...and the choice replaces ;;s" || not_ok "...and the choice replaces ;;s" "$(cur t:tool)"
+key C-u; typ ';;order:sy'; until_line t:tool 'mytool> ;;order:sy'
+key M-/; until_has screen "> sy"; key Enter; until_gone "┌"
+until_line t:tool 'mytool> sync-all' && ok "menu: with a query, equal matches keep the menu's order, not shortest first" || not_ok "menu: with a query, equal matches keep the menu's order, not shortest first" "$(cur t:tool)"
 key C-u; typ ';;drowsy'; until_line t:tool 'mytool> ;;drowsy'
 key M-/; sleep 0.4
 screen | grep -qF "Esc stops it" && not_ok "menu: no note in the first second" || ok "menu: no note in the first second"
@@ -504,6 +508,9 @@ key M-/; until_has screen "hosts in"
 typ 'sh'; key Enter
 until_has screen "build.example.org" && ok "ac.bash: menu: picked from the list, its choices open" || not_ok "ac.bash: menu: picked from the list, its choices open" "$(screen | grep -v '^ *$' | tail -8)"
 typ 'gpu-b'; key Enter; until_line t:plain '$ echo gpu-b' && ok "ac.bash: ...and the choice replaces ;;s" || not_ok "ac.bash: ...and the choice replaces ;;s" "$(cur t:plain)"
+key C-u; typ 'echo ;;order:sy'; until_line t:plain '$ echo ;;order:sy'
+key M-/; until_has screen "sync-all"; key Enter
+until_line t:plain '$ echo sync-all' && ok "ac.bash: menu: equal matches keep the menu's order" || not_ok "ac.bash: menu: equal matches keep the menu's order" "$(cur t:plain)"
 key C-u; typ 'echo ;;drowsy'; until_line t:plain '$ echo ;;drowsy'
 key M-/
 until_has screen "drowsy · 1 s · Ctrl-C stops it" && ok "ac.bash: menu: a slow one: the line, then a count" || not_ok "ac.bash: menu: a slow one: the line, then a count" "$(screen | grep -v '^ *$' | tail -3)"

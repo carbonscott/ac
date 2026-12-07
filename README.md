@@ -243,7 +243,9 @@ It runs at every Alt-/, so its choices are never out of date. A slow one gets
 the counting note, and Esc (Ctrl-C in Vim and `ac.bash`) stops it; there is no
 `b`, as its choices are wanted now. If it fails or prints nothing, no menu
 opens, and the reason shows as a program's does. Lines that start with `#`,
-and blank ones, are not choices. A `.menu` file without the run bit is text.
+and blank ones, are not choices. The menu keeps the order it printed them in:
+as you type to narrow it, equally good matches stay in that order, so a menu
+that prints newest first stays so. A `.menu` file without the run bit is text.
 
 The example store has one, `lists.menu`, which the rule
 `text-snippets/lists (^|[[:space:]])ac[[:space:]]+(ls|show|edit|add|rm|run)[[:space:]]+`
