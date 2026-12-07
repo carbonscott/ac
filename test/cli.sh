@@ -184,6 +184,9 @@ printf '#!/bin/sh\n# add, subtract, multiply: ;;sum:17*23\necho $(( $1 ))\n' > "
 out=$(ac add --run text-snippets sum < "$T/sum.sh"); check "ac add --run" "added sum to text-snippets, as a program" "$out"
 [ -x "$P/sum.txt" ] && ok "...sets the run bit" || not_ok "...sets the run bit"
 check "the note skips the #! line and a leading #" "add, subtract, multiply: ;;sum:17*23" "$(ac complete ';;su' | cut -f4)"
+printf '#!/usr/bin/env -S uv run --script\n# /// script\n# dependencies = ["pandas"]\n# ///\n# summary statistics: ;;stats:3,1,2\nprint(1)\n' | ac add --run text-snippets uvstats > /dev/null
+check "a uv script's note skips its /// script block" "summary statistics: ;;stats:3,1,2" "$(ac complete ';;uvst' | cut -f4)"
+ac rm text-snippets uvstats > /dev/null
 check ";;sum:17*23: PRE is the name, ARG the text after the colon" "su${TAB}sum${TAB}:17*23" "$(ac complete ';;su:17*23' | cut -f1,2,9)"
 check "...an empty ARG is still an ARG" ":" "$(ac complete ';;sum:' | cut -f9)"
 check "...and only the first colon splits" ":a:b" "$(ac complete ';;sum:a:b' | cut -f9)"
@@ -218,6 +221,24 @@ check "AC_RUN_TIMEOUT=1: a slow program is stopped" "ac: slow timed out after 1 
 [ "$secs" -le 3 ] && ok "...within ${secs}s" || not_ok "...within ${secs}s"
 sleep 0.3
 check "...with its children" 0 "$(ps -eo args | grep -cx 'sleep 30')"
+printf 'sleep 5.5; echo "late but here"\n' | ac add --run text-snippets late > /dev/null
+start=$(date +%s); out=$(ac run text-snippets late 2>&1); rc=$?; secs=$(( $(date +%s) - start ))
+check "no limit by default: a program of 5.5 s finishes" "late but here|0" "$out|$rc"
+[ "$secs" -ge 5 ] && ok "...after ${secs}s" || not_ok "...after ${secs}s"
+check "AC_RUN_TIMEOUT=0 is no limit too" "391" "$(AC_RUN_TIMEOUT=0 ac run text-snippets sum '17*23')"
+for sig in TERM INT; do
+    # ac itself in the background, with job control on, so INT is not ignored
+    set -m
+    if [ -n "${AC_BASH-}" ]; then "$AC_BASH" "$ROOT/bin/ac" run text-snippets slow > "$T/stopped.out" 2>&1 &
+    else "$ROOT/bin/ac" run text-snippets slow > "$T/stopped.out" 2>&1 &
+    fi
+    p=$!
+    set +m
+    sleep 0.5; kill -$sig $p; wait $p; rc=$?
+    check "$sig stops ac run, and it says so" "ac: slow was stopped|1" "$(cat "$T/stopped.out")|$rc"
+    sleep 1.2
+    check "...with the program's children" 0 "$(ps -eo args | grep -cx 'sleep 30')"
+done
 ac run text-snippets lorem > /dev/null 2>&1; check_rc "ac run refuses text" 2 $?
 has "...and says how to make it a program" "ac edit --run text-snippets lorem" "$(ac run text-snippets lorem 2>&1)"
 ac run themes sonoran-dusk > /dev/null 2>&1; check_rc "ac run refuses a file list" 2 $?

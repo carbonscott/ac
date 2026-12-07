@@ -14,7 +14,8 @@
 #                   executable is a program: ac run runs it, and what it
 #                   prints is the text. Its #! line picks the program (bash
 #                   if it has none), and its note is the first line after
-#                   the #!, less a leading #.
+#                   the #! (and after a "# /// script" block), less a
+#                   leading #.
 # You never need to edit these by hand: ac add, ac edit, ac rm and ac rule do it.
 # Runs on bash 3.2 or later with any POSIX awk.
 
@@ -65,10 +66,11 @@ and % as %25. An entry that is a program adds two more fields: KIND, which is
 ":17*23"), or empty. complete exits 0 when a rule matched (even with no
 matches), 1 when none did.
 
-ac run gives the program ARG as \$1, an empty stdin and AC_RUN_TIMEOUT seconds
-(default 5). It prints the program's stdout less its trailing newlines. If the
-program fails, times out or prints nothing, ac run prints one line on stderr
-and exits 1.
+ac run gives the program ARG as \$1 and an empty stdin, and waits for it as
+long as it runs; AC_RUN_TIMEOUT sets a limit in seconds (0 or unset: none).
+It prints the program's stdout less its trailing newlines. If the program
+fails, times out, is stopped (TERM, INT, HUP) or prints nothing, ac run prints
+one line on stderr and exits 1.
 EOF
 }
 
@@ -163,6 +165,8 @@ function emit(   name, i, s, txt, note) {
     note = L[1]
     if (fx == "1") {
         i = 1; while (i < nl && L[i] ~ /^#!/) i++
+        # a block of inline metadata, as uv scripts have, is not a note
+        if (L[i] ~ /^# \/\/\/ [A-Za-z]/) { while (i < nl && L[i] !~ /^# \/\/\/[ \t]*$/) i++; if (i < nl) i++ }
         note = L[i]; if (note ~ /^#!/) note = ""; sub(/^#[ \t]?/, "", note)
     }
     gsub(/\t/, " ", note)
@@ -249,29 +253,32 @@ cmd_complete() {
 }
 
 # ac run LIST NAME [ARG]: run an entry that is a program, here, with ARG as
-# $1 and nothing on stdin, for AC_RUN_TIMEOUT seconds at most. Its #! line
-# picks the program; a file with none is run by bash. Prints the program's
-# stdout less its trailing newlines, as $(...) would.
+# $1 and nothing on stdin. It may run as long as it needs, unless
+# AC_RUN_TIMEOUT sets a limit in seconds. Its #! line picks the program; a
+# file with none is run by bash. Prints the program's stdout less its
+# trailing newlines, as $(...) would. TERM, INT or HUP stop the program and
+# its children, which is how the front ends stop a run.
 cmd_run() {
     [ $# -ge 2 ] && [ $# -le 3 ] || die "usage: ac run LIST NAME [ARG]"
     check_list "$1"
     check_name "$2"
     need_store
-    local list=$1 name=$2 f secs tmp first pid w rc last out
+    local list=$1 name=$2 f secs tmp first pid='' w='' rc last out
     [ -d "$STORE/lists/$list" ] && [ ! -f "$STORE/lists/$list.tsv" ] ||
         die "'$list' is not a folder list, so it holds no programs"
     f=$(entry_file "$list" "$name") || die "'$name' is not in $list"
     [ -x "$f" ] || die "'$name' is text, not a program: ac show $list $name prints it; ac edit --run $list $name makes it one"
-    secs=${AC_RUN_TIMEOUT:-5}
-    case $secs in '' | *[!0-9]* | 0*) die "AC_RUN_TIMEOUT is a whole number of seconds, not '$secs'" ;; esac
+    secs=${AC_RUN_TIMEOUT:-0}
+    case $secs in '' | *[!0-9]* | 0?*) die "AC_RUN_TIMEOUT is a whole number of seconds, or 0 for no limit, not '$secs'" ;; esac
     shift 2
     tmp=$(mktemp -d "${TMPDIR:-/tmp}/ac.XXXXXX") || die "cannot make a temp folder"
     first=''
     IFS= read -r first < "$f"
-    # Job control puts the program and the timer in process groups of their
-    # own, so a timeout ends the program's children too. bash 3.2 reports
-    # each ended job ("Terminated") on stderr: keep that quiet until both are
-    # reaped.
+    # Job control puts the program, and the timer if there is a limit, in
+    # process groups of their own, so stopping one ends its children too.
+    # bash 3.2 reports each ended job ("Terminated") on stderr: keep that
+    # quiet until both are reaped.
+    trap ': > "$tmp/stopped"; [ -n "$pid" ] && { kill -TERM -"$pid"; (sleep 1; kill -KILL -"$pid") & }' TERM INT HUP
     exec 3>&2 2> /dev/null
     set -m
     case $first in
@@ -279,14 +286,22 @@ cmd_run() {
         *) bash "$f" "$@" ;;
     esac < /dev/null > "$tmp/out" 2> "$tmp/err" &
     pid=$!
-    (sleep "$secs"; : > "$tmp/late"; kill -TERM -"$pid"; sleep 1; kill -KILL -"$pid") > /dev/null 2>&1 &
-    w=$!
+    if [ "$secs" -gt 0 ]; then
+        (sleep "$secs"; : > "$tmp/late"; kill -TERM -"$pid"; sleep 1; kill -KILL -"$pid") > /dev/null 2>&1 &
+        w=$!
+    fi
     set +m
     wait "$pid"
     rc=$?
-    kill -TERM -"$w"
-    wait "$w"
+    [ -e "$tmp/stopped" ] && { wait "$pid"; rc=$?; }    # the trap cut the first wait short
+    trap - TERM INT HUP
+    [ -n "$w" ] && { kill -TERM -"$w"; wait "$w"; }
     exec 2>&3 3>&-
+    if [ -e "$tmp/stopped" ]; then
+        rm -rf "$tmp"
+        printf 'ac: %s was stopped\n' "$name" >&2
+        return 1
+    fi
     if [ -e "$tmp/late" ]; then
         rm -rf "$tmp"
         printf 'ac: %s timed out after %s s\n' "$name" "$secs" >&2
