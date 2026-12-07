@@ -37,10 +37,10 @@ _ac_readline() {
         [ ${#before} -le 40 ] || before="…${before:$((${#before} - 39))}"
         local -a preview=()
         if printf '%s\n' "$out" | cut -f6 | grep -q .; then
-            preview=(--height=16 "--preview=[ {6} = run ] && printf '\\033[33m▶ runs when picked, in %s\\033[0m\\n\\n' \"\$PWD\"; $(printf '%q' "$(command -v ac)") show $list {1}" --preview-window=right,60%,wrap)
+            preview=(--height=16 "--preview=[ {6} = run ] && printf '\\033[33m▶ runs when picked, in %s\\033[0m\\n\\n' \"\$AC_DIR\"; $(printf '%q' "$(command -v ac)") show $list {1}" --preview-window=right,60%,wrap)
         fi
         pick=$(printf '%s\n' "$out" | cut -f2- |
-            SHELL=/bin/sh fzf --ansi --height=12 --reverse --no-info -d '\t' --with-nth 2 \
+            AC_DIR=${PWD/#$HOME/\~} SHELL=/bin/sh fzf --ansi --height=12 --reverse --no-info -d '\t' --with-nth 2 \
                 --prompt="${before:-> }" --query="$pre" "${preview[@]}")
     fi
     [ -n "$pick" ] || return 0

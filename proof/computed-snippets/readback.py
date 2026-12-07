@@ -79,9 +79,11 @@ for path in sorted(glob.glob(os.path.join(os.environ.get("CLAUDE_DIR", ""), "*",
             sent = text
         elif e.get("type") == "assistant":
             reply += text
+# A long paste is kept inside <pasted_content> tags; a short one, as here, inline.
 m = re.search(r"<pasted_content[^>]*>\n(.*)\n</pasted_content", sent or "", re.S)
-check("Claude Code recorded the 3 commits, as pasted", "its transcript, inside <pasted_content>", gitlog.rstrip("\n"),
-      m.group(1) if m else (sent or "(none found)"))
+got = m.group(1) if m else (sent or "(none found)")
+check("Claude Code's message holds the 3 commits, line for line", "its transcript (.jsonl)", gitlog.rstrip("\n"), got,
+      ok=got.endswith(gitlog.rstrip("\n")))
 check("Claude's reply", "its transcript (.jsonl)", "3", reply.strip())
 
 w = max(len(r["what"]) for r in rows)

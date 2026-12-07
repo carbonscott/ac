@@ -250,7 +250,7 @@ while [ $i -lt 300 ] && ! screen | grep -q 'shift+tab'; do
 done
 see 'shift+tab'; sleep 2
 typ 'Count the commits listed below and reply with only that number: ;;log'; sleep 0.4
-key M-/; see 'Pasted text'; sleep 1
+key M-/; see 'Add the login form'; sleep 1
 snap claude-pasted
 key Enter; i=0
 while [ $i -lt 600 ] && ! screen | grep -q '⏺'; do sleep 0.1; i=$((i + 1)); done
