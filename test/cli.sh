@@ -98,9 +98,9 @@ ac ls nope > /dev/null 2>&1; check_rc "ls of a missing list" 2 $?
 fresh --example
 unset VISUAL EDITOR
 decode() { local t=$1 nl=$'\n' tb=$'\t'; t=${t//"%0A"/$nl}; t=${t//"%09"/$tb}; t=${t//"%25"/%}; printf '%s' "$t"; }
-has "the example store has a folder list, text-snippets" "text-snippets/       3  4" "$(ac ls)"
+has "the example store has a folder list, text-snippets" "text-snippets/       4  4" "$(ac ls)"
 has "...offered by a trigger rule" "  4  text-snippets ;;   (trigger)" "$(ac rules)"
-check "the trigger alone lists every entry" "bash-script date-stamp lorem" "$(ac complete ';;' | cut -f2 | paste -sd' ' -)"
+check "the trigger alone lists every entry" "bash-script date-stamp lorem now" "$(ac complete ';;' | cut -f2 | paste -sd' ' -)"
 check "trigger + prefix: PRE NAME COLOUR NOTE TRIGGER LIST" "da${TAB}date-stamp${TAB}${TAB}date '+%Y-%m-%d %H:%M:%S %Z'${TAB};;${TAB}text-snippets" "$(ac complete 'echo ;;da' | cut -f1-6)"
 check "the note is the first line" "Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do eiusmod tempor" "$(ac complete ';;lo' | cut -f4)"
 for e in bash-script date-stamp lorem; do
@@ -129,7 +129,7 @@ has "ac edit makes a new folder list" "added first to notes" "$out"
 has "...with a hint when no rule offers it" "ac rule add --trigger notes" "$out"
 check "...one file per entry, NAME.txt" "Check the logs first|then the config" "$(paste -sd'|' - < "$AC_HOME/lists/notes/first.txt")"
 has "ac ls marks folder lists with /" "notes/               1  none" "$(ac ls)"
-check "ac ls LIST: names and notes" "NAME   NOTE|first  Check the logs first" "$(ac ls notes | paste -sd'|' -)"
+check "ac ls LIST: names, kinds and notes" "NAME   KIND  NOTE|first  text  Check the logs first" "$(ac ls notes | paste -sd'|' -)"
 out=$(VISUAL="$T/ed --wait" EDITOR=false ac edit notes first)
 check "ac edit again saves in place, VISUAL first, with its arguments" "saved first in notes|--wait $AC_HOME/lists/notes/first.txt" "$out|$(tail -1 "$T/editor.log")"
 out=$(EDITOR=true ac edit notes empty); check "an entry left empty is not saved" "nothing saved: the text was empty" "$out"
@@ -168,6 +168,68 @@ ac rule add --trigger big '::' > /dev/null
 start=$(date +%s); n=$(ac complete '::' | wc -l | tr -d ' '); secs=$(( $(date +%s) - start ))
 check "a folder list of 300 entries" 300 "$n"
 [ "$secs" -le 2 ] && ok "...listed in ${secs}s" || not_ok "...listed in ${secs}s"
+
+# --- programs: entries whose file is executable ------------------------------
+fresh --example
+P=$AC_HOME/lists/text-snippets
+[ -x "$P/now.sh" ] && ok "init --example keeps the run bit of now.sh" || not_ok "init --example keeps the run bit of now.sh"
+check "ac ls LIST marks a program run, its note skipping a leading #" "now          run   the date and time, now" "$(ac ls text-snippets | grep '^now')"
+check "a text entry stays text" "date-stamp   text  date '+%Y-%m-%d %H:%M:%S %Z'" "$(ac ls text-snippets | grep '^date-stamp')"
+check "complete: a program adds KIND run and an empty ARG" "now${TAB};;${TAB}text-snippets${TAB}run${TAB}" "$(ac complete ';;no' | cut -f2,5,6,8,9)"
+check "...nine fields" 9 "$(ac complete ';;no' | awk -F'\t' '{ print NF }')"
+check "...and text entries keep seven" 7 "$(ac complete ';;lo' | awk -F'\t' '{ print NF }')"
+has "--menu marks a program with ▶" "▶" "$(ac complete --menu ';;no' | cut -f3)"
+ac complete --menu ';;lo' | cut -f3 | grep -q '▶' && not_ok "...and text without it" || ok "...and text without it"
+printf '#!/bin/sh\n# add, subtract, multiply: ;;sum:17*23\necho $(( $1 ))\n' > "$T/sum.sh"
+out=$(ac add --run text-snippets sum < "$T/sum.sh"); check "ac add --run" "added sum to text-snippets, as a program" "$out"
+[ -x "$P/sum.txt" ] && ok "...sets the run bit" || not_ok "...sets the run bit"
+check "the note skips the #! line and a leading #" "add, subtract, multiply: ;;sum:17*23" "$(ac complete ';;su' | cut -f4)"
+check ";;sum:17*23: PRE is the name, ARG the text after the colon" "su${TAB}sum${TAB}:17*23" "$(ac complete ';;su:17*23' | cut -f1,2,9)"
+check "...an empty ARG is still an ARG" ":" "$(ac complete ';;sum:' | cut -f9)"
+check "...and only the first colon splits" ":a:b" "$(ac complete ';;sum:a:b' | cut -f9)"
+out=$(ac complete ';;lo:x'); check_rc "with an ARG, text entries do not match: exit 0" 0 $?
+check "...and print nothing" "" "$out"
+check "with an ARG, every program matches an empty name" "now sum" "$(ac complete ';;:5' | cut -f2 | paste -sd' ' -)"
+ac add hosts db.example.org:5432 > /dev/null; ac rule add hosts 'psql[[:space:]]+' > /dev/null
+check "a file list does not split at a colon" "db.example.org:5432" "$(ac complete 'psql db.example.org:54' | cut -f2)"
+: > "$P/aaa.txt"; printf 'x\n' > "$P/zzz.txt"
+check "an empty file before a program does not shift the kinds" "now:run sum:run zzz:" "$(ac complete ';;' | awk -F'\t' '$2 ~ /^(now|sum|zzz)$/ { printf "%s%s:%s", s, $2, $8; s = " " }')"
+rm -f "$P/aaa.txt" "$P/zzz.txt"
+
+check "ac run: the program's output, \$1 the argument" "391" "$(ac run text-snippets sum '17*23')"
+now=$(ac run text-snippets now)
+case $now in 20[0-9][0-9]-[01][0-9]-[0-3][0-9]\ [0-2][0-9]:[0-5][0-9]:[0-5][0-9]\ *) ok "ac run now: a file with no #! line runs, and prints the date" ;; *) not_ok "ac run now: a file with no #! line runs, and prints the date" "got $now" ;; esac
+printf 'echo "${BASH_VERSION:+bash}"\n' | ac add --run text-snippets which > /dev/null
+check "...and bash runs it" "bash" "$(ac run text-snippets which)"
+printf '#!/usr/bin/awk -f\nBEGIN { print "awk got " ARGV[1] }\n' | ac add --run text-snippets awky > /dev/null
+check "the #! line picks the program" "awk got 7" "$(ac run text-snippets awky 7)"
+printf 'printf "%%s|%%s|%%s|" "$PWD" "$AC_LINE" "$#"; read x; echo "stdin[$x]"; echo; echo\n' | ac add --run text-snippets ctx > /dev/null
+mkdir -p "$T/here"
+check "it runs in the caller's folder, sees its variables, reads an empty stdin; trailing newlines go" "$T/here|say |0|stdin[]" "$(cd "$T/here" && echo typed | AC_LINE='say ' ac run text-snippets ctx)"
+printf 'echo partial; echo "first problem" >&2; echo "the cause" >&2; exit 3\n' | ac add --run text-snippets boom > /dev/null
+out=$(ac run text-snippets boom 2>&1); check_rc "a failing program: exit 1" 1 $?
+check "...one line: the exit code and stderr's last line, no output" "ac: boom failed (exit 3): the cause" "$out"
+printf 'exit 0\n' | ac add --run text-snippets quiet > /dev/null
+out=$(ac run text-snippets quiet 2>&1); rc=$?
+check "a program that prints nothing fails" "ac: quiet printed nothing|1" "$out|$rc"
+printf 'sleep 30 & sleep 30\n' | ac add --run text-snippets slow > /dev/null
+start=$(date +%s); out=$(AC_RUN_TIMEOUT=1 ac run text-snippets slow 2>&1); rc=$?; secs=$(( $(date +%s) - start ))
+check "AC_RUN_TIMEOUT=1: a slow program is stopped" "ac: slow timed out after 1 s|1" "$out|$rc"
+[ "$secs" -le 3 ] && ok "...within ${secs}s" || not_ok "...within ${secs}s"
+sleep 0.3
+check "...with its children" 0 "$(ps -eo args | grep -cx 'sleep 30')"
+ac run text-snippets lorem > /dev/null 2>&1; check_rc "ac run refuses text" 2 $?
+has "...and says how to make it a program" "ac edit --run text-snippets lorem" "$(ac run text-snippets lorem 2>&1)"
+ac run themes sonoran-dusk > /dev/null 2>&1; check_rc "ac run refuses a file list" 2 $?
+ac run text-snippets nope > /dev/null 2>&1; check_rc "ac run of a missing entry" 2 $?
+AC_RUN_TIMEOUT=soon ac run text-snippets sum 1 > /dev/null 2>&1; check_rc "a bad AC_RUN_TIMEOUT is refused" 2 $?
+ac add --run themes x < "$T/sum.sh" > /dev/null 2>&1; check_rc "ac add --run refuses a file list" 2 $?
+out=$(ac add --run tools sum < "$T/sum.sh"); has "ac add --run starts a folder list" "added sum to tools, as a program" "$out"
+has "...with a hint when no rule offers it" "ac rule add --trigger tools" "$out"
+ac add --run tools2 x < /dev/null > /dev/null 2>&1; [ ! -e "$AC_HOME/lists/tools2" ] && ok "...but leaves no folder when the text is empty" || not_ok "...but leaves no folder when the text is empty"
+out=$(EDITOR="$T/ed" ac edit --run notes2 first); has "ac edit --run" "added first to notes2, as a program" "$out"
+[ -x "$AC_HOME/lists/notes2/first.txt" ] && ok "...sets the run bit" || not_ok "...sets the run bit"
+has "help shows ac run" "ac run LIST NAME [ARG]" "$(ac help)"
 
 # --- hand edits and symlinks -------------------------------------------------
 printf '\n  # an indented comment\n\n' >> "$AC_HOME/rules"
