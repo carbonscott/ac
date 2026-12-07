@@ -9,7 +9,8 @@ press Alt-/, and you pick from your text snippets instead, with each one's text
 shown beside the menu; the pick replaces `;;` with the whole text, paragraphs
 and all. A snippet whose file is executable is a program: pick it, and what it
 prints goes in, so `;;now` puts in the date and time and `;;calc:17*23` puts
-in `391`. The same key works in bash, in Vim and Neovim, and in command-line
+in `391`. A menu prints choices instead: `;;ssh` can offer the hosts in your
+`~/.ssh/config`, and the one you pick is typed. The same key works in bash, in Vim and Neovim, and in command-line
 tools that have no completion of their own, because tmux draws the menu and
 puts the pick in.
 
@@ -23,7 +24,7 @@ mytool> theme
               └──────────────────────────────────────────┘
 ```
 
-**[Mock-ups](https://carbonscott.github.io/ac/mockups/)**: [word completion](https://carbonscott.github.io/ac/mockups/anywhere-autocomplete/), [text snippets](https://carbonscott.github.io/ac/mockups/text-snippets/), [computed snippets](https://carbonscott.github.io/ac/mockups/computed-snippets/), [slow programs](https://carbonscott.github.io/ac/mockups/slow-note/) · **[Proofs that it works, end to end](https://carbonscott.github.io/ac/proofs/)**
+**[Mock-ups](https://carbonscott.github.io/ac/mockups/)**: [word completion](https://carbonscott.github.io/ac/mockups/anywhere-autocomplete/), [text snippets](https://carbonscott.github.io/ac/mockups/text-snippets/), [computed snippets](https://carbonscott.github.io/ac/mockups/computed-snippets/), [slow programs](https://carbonscott.github.io/ac/mockups/slow-note/), [computed menus](https://carbonscott.github.io/ac/mockups/computed-menus/) · **[Proofs that it works, end to end](https://carbonscott.github.io/ac/proofs/)**
 
 ## Install
 
@@ -118,17 +119,18 @@ entry per line, or a folder with one file per entry:
 
 ```
 ac add LIST WORD [#RRGGBB] [NOTE...]   add a word, or change its colour or note
-ac add [--run] LIST NAME < FILE        set an entry's text, in a folder list;
-                                       --run makes it a program
-ac edit [--run] LIST NAME              write an entry's text in $EDITOR; makes
+ac add [--run|--menu] LIST NAME < FILE set an entry's text, in a folder list;
+                                       --run makes it a program, --menu a menu
+ac edit [--run|--menu] LIST NAME       write an entry's text in $EDITOR; makes
                                        LIST a folder list if it is new
 ac show LIST NAME                      print an entry's text
-ac run LIST NAME [ARG]                 run an entry that is a program, here,
-                                       and print what it printed
+ac run LIST NAME [ARG]                 run an entry that is a program or a
+                                       menu, here, and print what it printed
 ac rm LIST NAME                        remove an entry
 ac ls [LIST]                           show the lists, or the entries in one
 ac rules                               show the rules, numbered
 ac rule add LIST CONTEXT               offer LIST after text matching CONTEXT
+ac rule add LIST/NAME CONTEXT          offer the choices of the menu NAME there
 ac rule add --trigger LIST TEXT        offer LIST when a word starts with TEXT;
                                        the pick replaces TEXT too
 ac rule rm N                           remove rule N
@@ -199,6 +201,54 @@ not the remote one. ac runs only the files in your own store that you marked;
 what was typed reaches a program only as `$1` and `AC_LINE`, so treat both as
 data.
 
+### Menus
+
+A program prints the text to put in; a menu prints the choices. An executable
+entry whose name ends in `.menu` is a menu: ac runs it and offers each line it
+prints as a choice, in the form of a line of a file list (the name, then
+optionally a tab, a colour, a tab and a note). The choice you pick is typed.
+
+```sh
+ac edit --menu text-snippets ssh               # write NAME.menu in $EDITOR; set the run bit
+ac add --menu text-snippets ssh < ssh.menu     # or take it from a file
+ac run text-snippets ssh                       # the choices it prints
+```
+
+For example, `ssh.menu`, the hosts in `~/.ssh/config` with their addresses as
+notes:
+
+```sh
+#!/bin/sh
+# hosts in ~/.ssh/config
+awk '
+  function flush(note,  i) { for (i = 1; i <= n; i++) print h[i] "\t\t" note; n = 0 }
+  tolower($1) == "host"     { flush(""); for (i = 2; i <= NF; i++) if ($i !~ /[*?!]/) h[++n] = $i }
+  tolower($1) == "match"    { flush("") }
+  tolower($1) == "hostname" { flush($2) }
+  END                       { flush("") }
+' ~/.ssh/config
+```
+
+| Type, then Alt-/ | What happens |
+|---|---|
+| `;;ssh`, the menu's name in full | it runs, and the menu offers its hosts |
+| `;;ssh:bu` | only the choices that start with `bu`; one left is typed at once |
+| `;;ss`, the only match | as `;;ssh` |
+| `;;s`, among other entries | the list, the menu marked ≡ (in Vim, `menu`); pick it and its choices open in its place |
+| `ssh g`, after `ac rule add text-snippets/ssh '(^\|[[:space:]])ssh[[:space:]]+'` | a rule that names the menu: its choices, narrowed by the word |
+
+A menu runs as a program does: in the same folder and environment, with
+`AC_HOME` set to the store, and its note is its first line after the `#!`.
+It runs at every Alt-/, so its choices are never out of date. A slow one gets
+the counting note, and Esc (Ctrl-C in Vim and `ac.bash`) stops it; there is no
+`b`, as its choices are wanted now. If it fails or prints nothing, no menu
+opens, and the reason shows as a program's does. Lines that start with `#`,
+and blank ones, are not choices. A `.menu` file without the run bit is text.
+
+The example store has one, `lists.menu`, which the rule
+`text-snippets/lists (^|[[:space:]])ac[[:space:]]+(ls|show|edit|add|rm|run)[[:space:]]+`
+offers after `ac ls ` and the other commands that take a list.
+
 For example, to complete host names after `ssh `:
 
 ```sh
@@ -216,10 +266,13 @@ The colour, if given, is drawn as a chip in the menu.
 `ac complete` prints one line per match, tab-separated: the prefix typed so
 far, the name, the colour, the note. A match from a trigger rule, or with text
 of its own, adds three fields: the trigger, the list, and the text with its
-newlines written `%0A`, tabs `%09` and `%` itself `%25`. A program adds two
-more: `run`, and the `:ARG` typed after its name, or nothing. It exits 0 when a rule
-matched (even if no entry did) and 1 when none did, which makes it easy to
-call from other tools.
+newlines written `%0A`, tabs `%09` and `%` itself `%25`. A program or a menu
+adds two more: `run` or `menu`, and the `:ARG` typed after its name, or
+nothing. A menu that opens prints its choices as a file list's words, the
+trigger field holding what the pick replaces before the word that narrows
+them, such as `;;ssh:`. It exits 0 when a rule matched (even if no entry did),
+1 when none did, and 3 when a menu failed or was stopped, its message on
+stderr, which makes it easy to call from other tools.
 
 Plain text was chosen over JSON or SQLite so the lists can carry comments, be
 read on every key press by `awk` in a few milliseconds, and show one changed
@@ -231,13 +284,16 @@ symlink the files: `ac add` and `ac rm` write through symlinks.
 ```
 Alt-/ ──► tmux binding (ac.tmux)
             ├─ pane runs vim/nvim ─► key goes to the editor ─► plugin/ac.vim
-            │                                                  ├─ ac complete ─► Vim's menu
+            │                                                  ├─ ac complete ─► Vim's menu; it runs a
+            │                                                  │    menu named or offered by a rule
             │                                                  └─ a program: ac run, in Vim's folder
             └─ anything else ──────► bin/ac-popup
                                       ├─ a bash with ac.bash at its prompt: hand it the key
                                       ├─ capture-pane: the text before the cursor
-                                      ├─ ac complete --menu
-                                      ├─ fzf in display-popup, under the word
+                                      ├─ ac complete --menu, in the pane's folder; it runs
+                                      │    a menu named or offered by a rule (after 1 s, a note)
+                                      ├─ fzf in display-popup, under the word; a menu
+                                      │    picked there: ask again, offer its choices
                                       ├─ a program: ac run, in the pane's folder; after 1 s
                                       │    a note under the word: Esc stops, b backgrounds
                                       ├─ send-keys BSpace: the trigger and name typed, if replaced
@@ -291,7 +347,8 @@ Neovim, Normal mode, a split pane, the bottom of the screen, and
 bash, joined into one line for the Python CLI, and put in by Vim and Neovim;
 and for programs, each front end running one with an argument, in its own
 folder, failing and timing out, and bash in tmux handing the key to
-`shell/ac.bash`. CI runs it all on Ubuntu, and on macOS under
+`shell/ac.bash`; and for menus, each front end offering a menu's choices,
+narrowed, opened from a list or by a rule, slow, stopped and failing. CI runs it all on Ubuntu, and on macOS under
 its own bash 3.2. `proof/` holds the scripts behind the
 [proof pages](https://carbonscott.github.io/ac/proofs/).
 

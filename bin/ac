@@ -15,11 +15,15 @@
 #                   prints is the text. Its #! line picks the program (bash
 #                   if it has none), and its note is the first line after
 #                   the #! (and after a "# /// script" block), less a
-#                   leading #.
+#                   leading #. An executable file whose name ends in .menu
+#                   is a menu: what it prints is not text but choices, one
+#                   a line, as in a file list, and the one picked is typed.
+#   A rule may name a menu, "LIST/NAME CONTEXT": the word then narrows its
+#   choices.
 # You never need to edit these by hand: ac add, ac edit, ac rm and ac rule do it.
 # Runs on bash 3.2 or later with any POSIX awk.
 
-VERSION=0.3.0
+VERSION=0.4.0
 STORE=${AC_HOME:-${XDG_CONFIG_HOME:-$HOME/.config}/ac}
 # The word being typed: after an optional opening quote, anything but
 # whitespace, quotes, = and backslash.
@@ -40,17 +44,18 @@ ac: complete the word before the cursor from your own lists
   ac complete TEXT                       matches for the word at the end of TEXT
   ac complete --menu TEXT                the same, with colour chips, for fzf
   ac add LIST WORD [#RRGGBB] [NOTE...]   add a word, or change its colour or note
-  ac add [--run] LIST NAME < FILE        set an entry's text, in a folder list;
-                                         --run makes it a program
-  ac edit [--run] LIST NAME              write an entry's text in \$EDITOR; makes
+  ac add [--run|--menu] LIST NAME < FILE set an entry's text, in a folder list;
+                                         --run makes it a program, --menu a menu
+  ac edit [--run|--menu] LIST NAME       write an entry's text in \$EDITOR; makes
                                          LIST a folder list if it is new
   ac show LIST NAME                      print an entry's text
-  ac run LIST NAME [ARG]                 run an entry that is a program, in this
-                                         folder, and print what it printed
+  ac run LIST NAME [ARG]                 run an entry that is a program or a menu,
+                                         in this folder, and print what it printed
   ac rm LIST NAME                        remove an entry
   ac ls [LIST]                           show the lists, or the entries in one
   ac rules                               show the rules, numbered
   ac rule add LIST CONTEXT               offer LIST after text matching CONTEXT
+  ac rule add LIST/NAME CONTEXT          offer the choices of the menu NAME there
   ac rule add --trigger LIST TEXT        offer LIST when a word starts with TEXT;
                                          the pick replaces TEXT too
   ac rule rm N                           remove rule N
@@ -61,16 +66,23 @@ Store: $STORE (set AC_HOME to move it)
 complete prints one match per line: PRE NAME COLOUR NOTE, tab-separated, where
 PRE is the part of NAME already typed. A match from a trigger rule or with text
 of its own adds TRIGGER LIST TEXT, with the text's newlines as %0A, tabs as %09
-and % as %25. An entry that is a program adds two more fields: KIND, which is
-"run", and ARG, the text after a colon in the typed word (";;calc:17*23" gives
-":17*23"), or empty. complete exits 0 when a rule matched (even with no
-matches), 1 when none did.
+and % as %25. An entry that is a program or a menu adds two more fields: KIND,
+"run" or "menu", and ARG, the text after a colon in the typed word
+(";;calc:17*23" gives ":17*23"), or empty.
 
-ac run gives the program ARG as \$1 and an empty stdin, and waits for it as
-long as it runs; AC_RUN_TIMEOUT sets a limit in seconds (0 or unset: none).
-It prints the program's stdout less its trailing newlines. If the program
-fails, times out, is stopped (TERM, INT, HUP) or prints nothing, ac run prints
-one line on stderr and exits 1.
+A menu named in full (";;ssh"), the only match, or named by a rule, is run, and
+complete prints its choices as it prints a file list's words, narrowed to those
+starting with the ARG (";;ssh:bu") or, after a rule, the word. TRIGGER is then
+what the pick replaces before that: ";;ssh:", say. complete exits 0 when a rule
+matched (even with no matches), 1 when none did, and 3 when a menu failed or was
+stopped, with its message on stderr. A menu that runs writes its name to the
+file AC_STATUS names, if set, so a front end can say what it waits for.
+
+ac run gives the program ARG as \$1, an empty stdin, and AC_HOME, the store, and
+waits for it as long as it runs; AC_RUN_TIMEOUT sets a limit in seconds (0 or
+unset: none). It prints the program's stdout less its trailing newlines. If the
+program fails, times out, is stopped (TERM, INT, HUP) or prints nothing, ac run
+prints one line on stderr and exits 1.
 EOF
 }
 
@@ -121,6 +133,26 @@ entry_file() { # list name
 
 has_list() { [ -f "$STORE/lists/$1.tsv" ] || [ -d "$STORE/lists/$1" ]; }
 
+# A menu is an executable file whose name ends in .menu.
+is_menu() { case $1 in *.menu) [ -x "$1" ] ;; *) return 1 ;; esac; }
+
+# A rule offers LIST, or LIST/NAME, the menu NAME in the folder list LIST.
+check_target() {
+    case $1 in
+        */*) check_list "${1%%/*}"; check_name "${1#*/}" ;;
+        *) check_list "$1" ;;
+    esac
+}
+
+# Does the target of a rule exist? For LIST/NAME, as a menu.
+has_target() {
+    local f
+    case $1 in
+        */*) f=$(entry_file "${1%%/*}" "${1#*/}") && is_menu "$f" ;;
+        *) has_list "$1" ;;
+    esac
+}
+
 no_rule_hint() { # list
     each_rule | cut -f2 | grep -qxF -- "$1" && return 0
     say "note: no rule offers '$1' yet; add one with: ac rule add $1 'CONTEXT', or ac rule add --trigger $1 ';;'"
@@ -149,8 +181,9 @@ BEGIN { p = ENVIRON["P"] }
 p == "" || index($1, p) == 1 { print $1 "\t" $2 "\t" $3 "\t\t" }'
 # ... or from the files of a folder list. The text drops trailing blank lines
 # and is encoded to fit on one row: % as %25, tab as %09, newline as %0A.
-# X holds one character per file, 1 for a program (an executable file): its
-# KIND is "run", and its note skips a #! line and a leading #.
+# X holds one character per file: 1 for a program (an executable file), whose
+# KIND is "run", 2 for a menu (an executable .menu file), whose KIND is "menu",
+# 0 for text. The note of a program or a menu skips a #! line and a leading #.
 AWK_TEXTS='
 function emit(   name, i, s, txt, note) {
     if (file == "") return
@@ -163,14 +196,14 @@ function emit(   name, i, s, txt, note) {
         txt = txt (i > 1 ? "%0A" : "") s
     }
     note = L[1]
-    if (fx == "1") {
+    if (fx != "0") {
         i = 1; while (i < nl && L[i] ~ /^#!/) i++
         # a block of inline metadata, as uv scripts have, is not a note
         if (L[i] ~ /^# \/\/\/ [A-Za-z]/) { while (i < nl && L[i] !~ /^# \/\/\/[ \t]*$/) i++; if (i < nl) i++ }
         note = L[i]; if (note ~ /^#!/) note = ""; sub(/^#[ \t]?/, "", note)
     }
     gsub(/\t/, " ", note)
-    print name "\t\t" note "\t" txt "\t" (fx == "1" ? "run" : "")
+    print name "\t\t" note "\t" txt "\t" (fx == "1" ? "run" : fx == "2" ? "menu" : "")
 }
 BEGIN { p = ENVIRON["P"]; xs = ENVIRON["X"] }
 FNR == 1 { emit(); file = FILENAME; nl = 0; fx = substr(xs, ++k, 1) }
@@ -178,8 +211,9 @@ FNR == 1 { emit(); file = FILENAME; nl = 0; fx = substr(xs, ++k, 1) }
 END { emit() }'
 # Rows to output lines: PRE NAME COLOUR NOTE [TRIGGER LIST TEXT [KIND ARG]],
 # or with MENU set, PRE NAME DISPLAY [TRIGGER LIST TEXT [KIND ARG]], DISPLAY
-# being a colour chip (a program gets a yellow ▶), the name padded to the
-# longest match, and the note. ARG is the typed :ARG, the same on every line.
+# being a colour chip (a program gets a yellow ▶, a menu a cyan ≡), the name
+# padded to the longest match, and the note. ARG is the typed :ARG, the same
+# on every line.
 AWK_FORMAT='
 function hex(s,   i, v) {
     v = 0; s = tolower(s)
@@ -191,32 +225,67 @@ BEGIN { p = ENVIRON["P"]; g = ENVIRON["G"]; l = ENVIRON["L"]; a = ENVIRON["A"]; 
 END {
     for (i = 1; i <= n; i++) {
         extra = (g != "" || x[i] != "" || k[i] != "") ? "\t" g "\t" l "\t" x[i] : ""
-        if (k[i] == "run") extra = extra "\trun\t" a
+        if (k[i] != "") extra = extra "\t" k[i] "\t" a
         if (!menu) { print p "\t" w[i] "\t" c[i] "\t" t[i] extra; continue }
-        chip = k[i] == "run" ? "\033[33m▶\033[0m " : "  "
+        chip = k[i] == "run" ? "\033[33m▶\033[0m " : k[i] == "menu" ? "\033[36m≡\033[0m " : "  "
         if (c[i] ~ /^#[0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f]$/)
             chip = sprintf("\033[48;2;%d;%d;%dm  \033[0m", hex(substr(c[i], 2, 2)), hex(substr(c[i], 4, 2)), hex(substr(c[i], 6, 2)))
         print p "\t" w[i] "\t" chip " " sprintf("%-" m "s", w[i]) "  \033[2m" t[i] "\033[0m" extra
     }
 }'
 
-# Print the matches in LIST for the name typed so far. With an ARG (":..."),
-# only programs match: text takes no argument.
-list_matches() { # list pre trigger menu [arg]
+# Rows (see AWK_WORDS and AWK_TEXTS) for the entries in LIST whose names
+# start with PRE. With an ARG (":..."), only programs and menus match: text
+# takes no argument.
+list_rows() { # list pre [arg]
     local d="$STORE/lists/$1" x files xs=''
     if [ -f "$d.tsv" ]; then
-        [ -z "${5-}" ] && P=$2 awk -F'\t' "$AWK_WORDS" "$d.tsv"
+        [ -z "${3-}" ] && P=$2 awk -F'\t' "$AWK_WORDS" "$d.tsv"
     elif [ -d "$d" ]; then
         files=()
         for x in "$d/$2"*; do
             [ -f "$x" ] && [ -s "$x" ] || continue        # awk sees no FNR == 1 in an empty file
             case ${x##*/} in .* | *'~') continue ;; esac
-            if [ -x "$x" ]; then xs=${xs}1; else [ -n "${5-}" ] && continue; xs=${xs}0; fi
+            if [ -x "$x" ]; then
+                case $x in *.menu) xs=${xs}2 ;; *) xs=${xs}1 ;; esac
+            else
+                [ -n "${3-}" ] && continue; xs=${xs}0
+            fi
             files[${#files[@]}]=$x
         done
         [ ${#files[@]} -gt 0 ] || return 0
         P=$2 X=$xs awk "$AWK_TEXTS" "${files[@]}"
-    fi | P=$2 G=$3 L=$1 MENU=$4 A=${5-} awk -F'\t' "$AWK_FORMAT"
+    fi
+}
+
+format_rows() { # pre trigger list menu arg
+    P=$1 G=$2 L=$3 MENU=$4 A=$5 awk -F'\t' "$AWK_FORMAT"
+}
+
+# Print the matches in LIST for the name typed so far.
+list_matches() { # list pre trigger menu [arg]
+    list_rows "$1" "$2" "${5-}" | format_rows "$2" "$3" "$1" "$4" "${5-}"
+}
+
+# Run the menu NAME in LIST and print its choices, narrowed to those that
+# start with NARROW, as complete prints a file list's words. TYPED is what
+# the pick replaces before NARROW: ";;ssh:", or nothing after a rule that
+# names the menu. The menu sees AC_LINE, the text before all that.
+open_menu() { # list name typed narrow menu text
+    local f tmp rc=0
+    if ! f=$(entry_file "$1" "$2") || ! is_menu "$f"; then
+        printf "ac: there is no menu '%s' in %s\n" "$2" "$1" >&2
+        return 3
+    fi
+    [ -n "${AC_STATUS-}" ] && printf '%s\n' "$2" > "$AC_STATUS" 2> /dev/null
+    tmp=$(mktemp "${TMPDIR:-/tmp}/ac.XXXXXX") || die "cannot make a temp file"
+    export AC_LINE="${6:0:$((${#6} - ${#3} - ${#4}))}"
+    # Not in a subshell: TERM to this process reaches cmd_run's trap, which
+    # stops the menu and its children.
+    cmd_run "$1" "$2" > "$tmp" || rc=3
+    [ $rc -eq 0 ] && P=$4 awk -F'\t' "$AWK_WORDS" "$tmp" | format_rows "$4" "$3" "$1" "$5" ''
+    rm -f "$tmp"
+    return $rc
 }
 
 cmd_complete() {
@@ -225,7 +294,7 @@ cmd_complete() {
     [ "${1-}" = -- ] && shift
     [ $# -eq 1 ] || die "usage: ac complete [--menu] TEXT"
     need_store
-    local text=$1 n list ctx kind re pre trig arg
+    local text=$1 n list ctx kind re pre trig arg rows open
     # A no-break space ends a word too: Claude Code's prompt is "❯" and one.
     text=${text//$'\302\240'/ }
     while IFS=$'\t' read -r n list ctx kind; do
@@ -240,20 +309,36 @@ cmd_complete() {
             [[ $text =~ $re ]] || continue
             pre=${BASH_REMATCH[${#BASH_REMATCH[@]}-1]} trig=
         fi
-        # In a folder list, whose names never hold a colon, the text after
-        # the first colon is an argument for a program: ;;calc:17*23.
-        arg=''
-        if [ ! -f "$STORE/lists/$list.tsv" ] && [ -d "$STORE/lists/$list" ]; then
-            case $pre in *:*) arg=:${pre#*:} pre=${pre%%:*} ;; esac
+        # A rule that names a menu: its choices, narrowed by the word.
+        case $list in
+            */*) open_menu "${list%%/*}" "${list#*/}" "$trig" "$pre" "$menu" "$text"; return ;;
+        esac
+        if [ -f "$STORE/lists/$list.tsv" ] || [ ! -d "$STORE/lists/$list" ]; then
+            list_matches "$list" "$pre" "$trig" "$menu"
+            return 0
         fi
-        list_matches "$list" "$pre" "$trig" "$menu" "$arg"
+        # In a folder list, whose names never hold a colon, the text after
+        # the first colon is an argument: ;;calc:17*23.
+        arg=''
+        case $pre in *:*) arg=:${pre#*:} pre=${pre%%:*} ;; esac
+        rows=$(list_rows "$list" "$pre" "$arg")
+        # A menu opens when it is named in full or is the only match; an ARG
+        # then narrows its choices.
+        open=$(printf '%s\n' "$rows" | P=$pre awk -F'\t' '
+            NF { n++; if ($5 == "menu") { m = $1; if ($1 == ENVIRON["P"]) e = $1 } }
+            END { if (e != "") print e; else if (n == 1 && m != "") print m }')
+        if [ -n "$open" ]; then
+            open_menu "$list" "$open" "$trig$pre${arg:+:}" "${arg#:}" "$menu" "$text"
+            return
+        fi
+        [ -n "$rows" ] && printf '%s\n' "$rows" | format_rows "$pre" "$trig" "$list" "$menu" "$arg"
         return 0
     done < <(each_rule)
     return 1
 }
 
-# ac run LIST NAME [ARG]: run an entry that is a program, here, with ARG as
-# $1 and nothing on stdin. It may run as long as it needs, unless
+# ac run LIST NAME [ARG]: run an entry that is a program or a menu, here, with
+# ARG as $1 and nothing on stdin. It may run as long as it needs, unless
 # AC_RUN_TIMEOUT sets a limit in seconds. Its #! line picks the program; a
 # file with none is run by bash. Prints the program's stdout less its
 # trailing newlines, as $(...) would. TERM, INT or HUP stop the program and
@@ -267,13 +352,14 @@ cmd_run() {
     [ -d "$STORE/lists/$list" ] && [ ! -f "$STORE/lists/$list.tsv" ] ||
         die "'$list' is not a folder list, so it holds no programs"
     f=$(entry_file "$list" "$name") || die "'$name' is not in $list"
-    [ -x "$f" ] || die "'$name' is text, not a program: ac show $list $name prints it; ac edit --run $list $name makes it one"
+    [ -x "$f" ] || die "'$name' is text, not a program: ac show $list $name prints it; ac edit --run $list $name makes it one, or ac edit --menu $list $name a menu"
     secs=${AC_RUN_TIMEOUT:-0}
     case $secs in '' | *[!0-9]* | 0?*) die "AC_RUN_TIMEOUT is a whole number of seconds, or 0 for no limit, not '$secs'" ;; esac
     shift 2
     tmp=$(mktemp -d "${TMPDIR:-/tmp}/ac.XXXXXX") || die "cannot make a temp folder"
     first=''
     IFS= read -r first < "$f"
+    export AC_HOME="$STORE"             # so a program or menu can read the store
     # Job control puts the program, and the timer if there is a limit, in
     # process groups of their own, so stopping one ends its children too.
     # bash 3.2 reports each ended job ("Terminated") on stderr: keep that
@@ -315,20 +401,24 @@ cmd_run() {
     fi
     out=$(cat "$tmp/out")
     rm -rf "$tmp"
-    [ -n "$out" ] || { printf 'ac: %s printed nothing\n' "$name" >&2; return 1; }
+    if [ -z "$out" ]; then
+        if is_menu "$f"; then printf 'ac: %s offered no choices\n' "$name" >&2
+        else printf 'ac: %s printed nothing\n' "$name" >&2; fi
+        return 1
+    fi
     printf '%s\n' "$out"
 }
 
 cmd_add() {
-    local run=0
-    [ "${1-}" = --run ] && { run=1; shift; }
-    [ $# -ge 2 ] || die "usage: ac add LIST WORD [#RRGGBB] [NOTE...], or ac add [--run] LIST NAME < FILE"
+    local kind=''
+    case ${1-} in --run) kind=run; shift ;; --menu) kind=menu; shift ;; esac
+    [ $# -ge 2 ] || die "usage: ac add LIST WORD [#RRGGBB] [NOTE...], or ac add [--run|--menu] LIST NAME < FILE"
     local list=$1 word=$2 colour='' setc=0 setn=0
     shift 2
     check_list "$list"
-    if [ $run -eq 1 ]; then
-        [ -f "$STORE/lists/$list.tsv" ] && die "'$list' is a file list, one word per line; a program goes in a folder list"
-        RUN_BIT=1 add_text "$list" "$word" "$@"
+    if [ -n "$kind" ]; then
+        [ -f "$STORE/lists/$list.tsv" ] && die "'$list' is a file list, one word per line; a $([ $kind = run ] && echo program || echo menu) goes in a folder list"
+        KIND=$kind add_text "$list" "$word" "$@"
         return
     fi
     if [ -d "$STORE/lists/$list" ] && [ ! -f "$STORE/lists/$list.tsv" ]; then
@@ -388,19 +478,42 @@ add_text() { # list name [extra args]
     local fresh=0                       # ac add --run can start a folder list
     if [ ! -d "$STORE/lists/$list" ]; then mkdir -p "$STORE/lists/$list" || die "cannot create $STORE/lists/$list"; fresh=1; fi
     f=$(entry_file "$list" "$name") || { f="$STORE/lists/$list/$name.txt"; new=1; }
+    f=$(entry_kind_file "$list" "$name" "$f" $new "${KIND-}") || { rm -f "$tmp"; exit 2; }
     cat "$tmp" > "$f" || { rm -f "$tmp"; die "cannot write $f"; }
     rm -f "$tmp"
-    local as=''
-    if [ "${RUN_BIT-}" = 1 ]; then chmod +x "$f" || die "cannot make $f executable"; as=', as a program'; fi
+    local as
+    as=$(set_kind "$f" "${KIND-}") || exit 2
     if [ $new -eq 1 ]; then say "added $name to $list$as"; else say "updated $name in $list$as"; fi
     [ $fresh -eq 1 ] && no_rule_hint "$list"
     return 0
 }
 
+# The file an entry of KIND should be in, renaming FILE if need be: a menu's
+# name ends in .menu, and a program's does not. With no KIND, as it is.
+entry_kind_file() { # list name file new kind
+    local want=$3
+    case $5 in
+        menu) want="$STORE/lists/$1/$2.menu" ;;
+        run) case $3 in *.menu) want="$STORE/lists/$1/$2.txt" ;; esac ;;
+    esac
+    if [ "$want" != "$3" ] && [ "$4" -eq 0 ]; then
+        mv "$3" "$want" || die "cannot rename $3"
+    fi
+    printf '%s\n' "$want"
+}
+
+# Set the run bit for KIND run or menu; print how the entry was added.
+set_kind() { # file kind
+    case $2 in
+        run) chmod +x "$1" || die "cannot make $1 executable"; printf ', as a program' ;;
+        menu) chmod +x "$1" || die "cannot make $1 executable"; printf ', as a menu' ;;
+    esac
+}
+
 cmd_edit() {
-    local run=0
-    [ "${1-}" = --run ] && { run=1; shift; }
-    [ $# -eq 2 ] || die "usage: ac edit [--run] LIST NAME"
+    local kind=''
+    case ${1-} in --run) kind=run; shift ;; --menu) kind=menu; shift ;; esac
+    [ $# -eq 2 ] || die "usage: ac edit [--run|--menu] LIST NAME"
     local list=$1 name=$2 d f new=0 fresh=0 as=''
     check_list "$list"
     check_name "$name"
@@ -409,6 +522,7 @@ cmd_edit() {
     [ -f "$d.tsv" ] && die "'$list' is a file list, one line per entry: use ac add $list ..., or give longer text a folder list of its own"
     if [ ! -d "$d" ]; then mkdir -p "$d" || die "cannot create $d"; fresh=1; fi
     f=$(entry_file "$list" "$name") || { f="$d/$name.txt"; new=1; }
+    f=$(entry_kind_file "$list" "$name" "$f" $new "$kind") || exit 2
     sh -c "${VISUAL:-${EDITOR:-vi}} \"\$1\"" ac-edit "$f" || say "note: the editor exited with an error"
     if [ ! -f "$f" ] || ! grep -q '[^[:space:]]' "$f"; then
         rm -f "$f"
@@ -416,7 +530,7 @@ cmd_edit() {
         if [ $new -eq 1 ]; then say "nothing saved: the text was empty"; else say "removed $name from $list: the text was empty"; fi
         return 0
     fi
-    if [ $run -eq 1 ]; then chmod +x "$f" || die "cannot make $f executable"; as=', as a program'; fi
+    as=$(set_kind "$f" "$kind") || exit 2
     if [ $new -eq 1 ]; then say "added $name to $list$as"; else say "saved $name in $list$as"; fi
     [ $fresh -eq 1 ] && no_rule_hint "$list"
     return 0
@@ -473,7 +587,7 @@ cmd_ls() {
             else
                 continue
             fi
-            uses=$(each_rule | awk -F'\t' -v l="$name" '$2 == l { s = s (s ? ", " : "") $1 } END { print (s ? s : "none") }')
+            uses=$(each_rule | awk -F'\t' -v l="$name" '$2 == l || index($2, l "/") == 1 { s = s (s ? ", " : "") $1 } END { print (s ? s : "none") }')
             printf '%-16s %5s  %s\n' "$show" "$count" "$uses"
         done
         return 0
@@ -481,7 +595,7 @@ cmd_ls() {
     check_list "$1"
     local f="$STORE/lists/$1.tsv"
     if [ ! -f "$f" ] && [ -d "$STORE/lists/$1" ]; then
-        list_matches "$1" '' '' 0 | awk -F'\t' '{ n++; w[n] = $2; t[n] = $4; k[n] = ($8 == "run" ? "run" : "text"); if (length($2) > a) a = length($2) }
+        list_matches "$1" '' '' 0 | awk -F'\t' '{ n++; w[n] = $2; t[n] = $4; k[n] = ($8 != "" ? $8 : "text"); if (length($2) > a) a = length($2) }
             END { if (a < 4) a = 4; printf "%-" a "s  %-4s  %s\n", "NAME", "KIND", "NOTE"; for (i = 1; i <= n; i++) printf "%-" a "s  %-4s  %s\n", w[i], k[i], t[i] }'
         return 0
     fi
@@ -509,9 +623,20 @@ cmd_rules() {
     while IFS=$'\t' read -r n list ctx kind; do
         extra=''
         [ "$kind" = trigger ] && extra='   (trigger)'
-        has_list "$list" || extra="$extra   (no list $list yet)"
+        case $list in
+            */*) has_target "$list" || extra="$extra   (no menu $list yet)" ;;
+            *) has_list "$list" || extra="$extra   (no list $list yet)" ;;
+        esac
         printf '%3s  %-*s %s%s\n' "$n" "$wide" "$list" "$ctx" "$extra"
     done < <(each_rule)
+}
+
+# A rule may name LIST/NAME only if NAME is a menu, or not there yet.
+rule_target_ok() {
+    local f
+    case $1 in */*) ;; *) return 0 ;; esac
+    f=$(entry_file "${1%%/*}" "${1#*/}") || return 0
+    is_menu "$f" || die "a rule can name a menu only, and '${1#*/}' in ${1%%/*} is not one: ac edit --menu ${1%%/*} ${1#*/} makes it one"
 }
 
 cmd_rule() {
@@ -522,29 +647,38 @@ cmd_rule() {
             if [ "${1-}" = --trigger ]; then
                 shift
                 [ $# -eq 2 ] || die "usage: ac rule add --trigger LIST TEXT"
-                check_list "$1"
+                check_target "$1"
+                need_store
+                rule_target_ok "$1"
                 case $2 in
                     '' | *[[:space:]\"\'=\\]*) die "a trigger starts a word, so it cannot be empty or hold spaces, quotes, = or \\: '$2'" ;;
                 esac
                 need_store
                 printf '%-9s %s\n' "$1:trigger" "$2" >> "$STORE/rules" || die "cannot write $STORE/rules"
                 say "added rule $(each_rule | wc -l | tr -d ' '): offer $1 when a word starts with $2, which the pick replaces"
-                has_list "$1" || say "note: '$1' has no entries yet; add one with: ac edit $1 NAME"
+                case $1 in
+                    */*) has_target "$1" || say "note: there is no menu '${1#*/}' in ${1%%/*} yet; write one with: ac edit --menu ${1%%/*} ${1#*/}" ;;
+                    *) has_list "$1" || say "note: '$1' has no entries yet; add one with: ac edit $1 NAME" ;;
+                esac
                 return 0
             fi
             [ $# -ge 2 ] || die "usage: ac rule add [--trigger] LIST CONTEXT"
             local list=$1
             shift
             local ctx="$*" re
-            check_list "$list"
+            check_target "$list"
             check_text context "$ctx"
             need_store
+            rule_target_ok "$list"
             re=$ctx$WORD
             [[ x =~ $re ]]
             [ $? -eq 2 ] && die "not a valid regex: $ctx"
             printf '%-9s %s\n' "$list" "$ctx" >> "$STORE/rules" || die "cannot write $STORE/rules"
             say "added rule $(each_rule | wc -l | tr -d ' '): offer $list after $ctx"
-            has_list "$list" || say "note: '$list' has no words yet; add some with: ac add $list WORD"
+            case $list in
+                */*) has_target "$list" || say "note: there is no menu '${list#*/}' in ${list%%/*} yet; write one with: ac edit --menu ${list%%/*} ${list#*/}" ;;
+                *) has_list "$list" || say "note: '$list' has no words yet; add some with: ac add $list WORD" ;;
+            esac
             ;;
         rm)
             [ $# -eq 1 ] || die "usage: ac rule rm N"
@@ -577,9 +711,11 @@ cmd_init() {
 # A trigger rule, "LIST:trigger TEXT", offers LIST when the word you type
 # starts with TEXT, and the pick replaces TEXT too.
 # Manage them with: ac rules, ac rule add [--trigger] LIST CONTEXT, ac rule rm N
+# A rule may name a menu, LIST/NAME: there the word narrows the menu's choices.
 # Examples:
 #   themes    TERM_THEME=
 #   text-snippets:trigger ;;
+#   text-snippets/lists (^|[[:space:]])ac[[:space:]]+ls[[:space:]]+
 EOF
     fi
     say "created $STORE"
