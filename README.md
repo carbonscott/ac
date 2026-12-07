@@ -23,7 +23,7 @@ mytool> theme
               └──────────────────────────────────────────┘
 ```
 
-**[Mock-ups](https://carbonscott.github.io/ac/mockups/)**: [word completion](https://carbonscott.github.io/ac/mockups/anywhere-autocomplete/), [text snippets](https://carbonscott.github.io/ac/mockups/text-snippets/), [computed snippets](https://carbonscott.github.io/ac/mockups/computed-snippets/) · **[Proofs that it works, end to end](https://carbonscott.github.io/ac/proofs/)**
+**[Mock-ups](https://carbonscott.github.io/ac/mockups/)**: [word completion](https://carbonscott.github.io/ac/mockups/anywhere-autocomplete/), [text snippets](https://carbonscott.github.io/ac/mockups/text-snippets/), [computed snippets](https://carbonscott.github.io/ac/mockups/computed-snippets/), [slow programs](https://carbonscott.github.io/ac/mockups/slow-note/) · **[Proofs that it works, end to end](https://carbonscott.github.io/ac/proofs/)**
 
 ## Install
 
@@ -175,10 +175,24 @@ ac run text-snippets calc '17*23'              # what Alt-/ would put in
 | Argument | `$1`: the text after the first `:` of the word, so `;;calc:17*23` gives `17*23`. With an argument, only programs match |
 | Environment | the caller's (tmux's own for the popup, so not what you exported in the pane), plus `AC_LINE`, the text before the word, and `AC_APP`, the program in the pane |
 | Input | none: stdin is empty |
-| Time | 5 seconds, then it is stopped with its children: `set -g @ac-run-timeout 5` in tmux, `let g:ac_run_timeout = 5` in Vim, `AC_RUN_TIMEOUT` for `ac run` |
+| Time | as long as it needs. You can stop it at any time (below), and a limit is a setting: `set -g @ac-run-timeout 30` in tmux, `let g:ac_run_timeout = 30` in Vim, `AC_RUN_TIMEOUT=30` for `ac run`; 0 is no limit |
+
+A program that runs for more than a second, such as a uv script whose
+packages are not yet installed, gets a note that counts its seconds:
+
+| Where | The note | To stop it | To keep working |
+|---|---|---|---|
+| tmux's popup | one row under the word; it takes the keys | Esc | `b`: the program finishes in the background, its seconds in the status line; Alt-/ in that pane stops it |
+| Vim, Neovim | the message line | Ctrl-C | |
+| `shell/ac.bash` | the line, then the count | Ctrl-C or Esc | |
+
+Stopping a program ends its children too. A program sent to the background
+types its output when it ends only if the line is still as it was; if you
+typed in it meanwhile, the output goes into tmux's paste buffer instead,
+and prefix `]` pastes it.
 
 Its output loses its trailing newlines, as `$(...)` does. If it exits with an
-error, runs out of time or prints nothing, nothing goes in, the word stays as
+error, is stopped, runs out of time or prints nothing, nothing goes in, the word stays as
 typed, and the last line of its stderr shows in tmux's status line, in Vim, or
 above bash's prompt. In a pane running ssh, the program runs on this machine,
 not the remote one. ac runs only the files in your own store that you marked;
@@ -224,7 +238,8 @@ Alt-/ ──► tmux binding (ac.tmux)
                                       ├─ capture-pane: the text before the cursor
                                       ├─ ac complete --menu
                                       ├─ fzf in display-popup, under the word
-                                      ├─ a program: ac run, in the pane's folder
+                                      ├─ a program: ac run, in the pane's folder; after 1 s
+                                      │    a note under the word: Esc stops, b backgrounds
                                       ├─ send-keys BSpace: the trigger and name typed, if replaced
                                       └─ paste-buffer: one line typed; several
                                          lines pasted whole (-p) or joined

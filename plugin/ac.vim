@@ -6,7 +6,7 @@
 "   g:ac_command      the ac program (default: bin/ac next to this plugin)
 "   g:ac_key          the key (default '<M-/>'; keep it the same as tmux's @ac-key)
 "   g:ac_no_mappings  set to 1 to map the key yourself to ac#complete()
-"   g:ac_run_timeout  seconds a program entry may run (default 5)
+"   g:ac_run_timeout  seconds a program entry may run (default 0: no limit)
 if exists('g:loaded_ac')
   finish
 endif

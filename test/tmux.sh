@@ -20,6 +20,7 @@ printf 'printf "%%s in %%s" "${PROJECT:-no PROJECT}" "${PWD##*/}"\n' | ac add --
 printf 'printf "one\\ntwo\\nthree\\n"\n' | ac add --run text-snippets lines > /dev/null
 printf 'echo "it broke" >&2; exit 3\n' | ac add --run text-snippets boom > /dev/null
 printf 'sleep 30\n' | ac add --run text-snippets slow > /dev/null
+printf 'sleep 3; echo napped\n' | ac add --run text-snippets nap > /dev/null
 echo "# $(tmux -V), fzf $(fzf --version | cut -d' ' -f1), $(bash --version | head -1 | sed 's/ (.*//')"
 command -v nvim > /dev/null && echo "# $(nvim --version | head -1)"
 
@@ -177,6 +178,37 @@ key C-u; typ ';;slow'; until_line t:tool 'mytool> ;;slow'
 key M-/
 until_has screen "ac: slow timed out after 1 s" && ok "@ac-run-timeout 1: a slow program is stopped, with a message" || not_ok "@ac-run-timeout 1: a slow program is stopped, with a message" "$(screen | grep -v '^ *$' | tail -2)"
 IN set -gu @ac-run-timeout
+
+# A slow program: after 1 s a note under the word, which holds the keys.
+key C-u; typ ';;nap'; until_line t:tool 'mytool> ;;nap'
+key M-/; sleep 0.4
+screen | grep -qF "Esc stop" && not_ok "no note in the first second" || ok "no note in the first second"
+until_has screen "nap · 1 s · Esc stop · b background" && ok "after 1 s, a note under the word counts, with its keys" || not_ok "after 1 s, a note under the word counts, with its keys" "$(screen | grep -v '^ *$' | tail -3)"
+until_line t:tool 'mytool> napped' && ok "no limit: it ran 3 s, then its output was typed" || not_ok "no limit: it ran 3 s, then its output was typed" "$(cur t:tool)"
+until_gone "Esc stop" && ok "...and the note closed" || not_ok "...and the note closed" "$(screen | tail -3)"
+key C-u
+typ ';;slow'; until_line t:tool 'mytool> ;;slow'
+key M-/; until_has screen "slow · 1 s"; key Escape
+until_has screen "ac: stopped slow; nothing typed" && ok "Esc in the note stops the program" || not_ok "Esc in the note stops the program" "$(screen | tail -2)"
+check "...and the typed word stays" "mytool> ;;slow" "$(cur t:tool)"
+sleep 1.3; check "...with nothing left running" 0 "$(ps -eo args | grep -cx 'sleep 30')"
+key C-u; typ ';;nap'; until_line t:tool 'mytool> ;;nap'
+key M-/; until_has screen "b background"; key b
+until_has screen "nap in the background" && ok "b: the count moves to the status line" || not_ok "b: the count moves to the status line" "$(screen | tail -2)"
+screen | grep -qF "Esc stop" && not_ok "...and the note closes" || ok "...and the note closes"
+until_line t:tool 'mytool> napped' && ok "...and with the line as it was, the output is typed when it ends" || not_ok "...and with the line as it was, the output is typed when it ends" "$(cur t:tool)"
+key C-u; typ ';;nap'; until_line t:tool 'mytool> ;;nap'
+key M-/; until_has screen "b background"; key b; until_has screen "in the background"
+typ ' later'; until_line t:tool 'mytool> ;;nap later'
+until_has screen "the line changed, so its output is in the paste buffer" && ok "b, then typing: nothing is typed when it ends" || not_ok "b, then typing: nothing is typed when it ends" "$(screen | tail -2)"
+check "...the line is as you left it" "mytool> ;;nap later" "$(cur t:tool)"
+check "...and the output is in tmux's paste buffer" "napped" "$(IN show-buffer)"
+key C-u; typ ';;slow'; until_line t:tool 'mytool> ;;slow'
+key M-/; until_has screen "b background"; key b; until_has screen "in the background"
+key M-/
+until_has screen "ac: stopped slow; nothing typed" && ok "Alt-/ again in that pane stops a program in the background" || not_ok "Alt-/ again in that pane stops a program in the background" "$(screen | tail -2)"
+sleep 1.3; check "...with nothing left running" 0 "$(ps -eo args | grep -cx 'sleep 30')"
+check "...and the pane option is gone" "" "$(IN show -pqv -t t:tool @ac-running)"
 key C-u; typ ';;'; until_line t:tool 'mytool> ;;'
 key M-/; until_has screen "bash-script"
 has "the menu marks a program with ▶" "▶" "$(screen | grep ' boom ')"
@@ -290,6 +322,20 @@ editor_tests() { # name command
     until_has screen "ac: boom failed (exit 3): it broke" && ok "$name: a failing program: Vim shows why" || not_ok "$name: a failing program: Vim shows why" "$(screen | tail -3)"
     key Escape; typ ':wq'; key Enter; sleep 0.5
     check "$name: the saved file: outputs in place, and the failed word left as typed" "n = 42, $name in proj|one|two|three|;;boom" "$(paste -sd'|' - < "$f")"
+
+    : > "$f"
+    win "$name-s" "$cmd -i NONE -n --cmd 'set rtp^=$ROOT' -c 'runtime plugin/ac.vim' '$f'"
+    until_has screen "~"
+    key i; typ 'a ;;nap'; until_has screen 'a ;;nap'
+    key M-/
+    until_has screen "ac: nap · 1 s · Ctrl-C stops it" && ok "$name: a slow program: the message line counts" || not_ok "$name: a slow program: the message line counts" "$(screen | tail -2)"
+    until_has screen "a napped" && ok "$name: ...no limit: its output is put in after 3 s" || not_ok "$name: ...no limit: its output is put in after 3 s" "$(screen | head -2)"
+    key Enter; typ 'b ;;slow'; until_has screen 'b ;;slow'
+    key M-/; until_has screen "ac: slow · 1 s"; key C-c
+    until_has screen "ac: stopped slow; nothing typed" && ok "$name: Ctrl-C stops it" || not_ok "$name: Ctrl-C stops it" "$(screen | tail -2)"
+    sleep 1.3; check "$name: ...with nothing left running" 0 "$(ps -eo args | grep -cx 'sleep 30')"
+    typ ' still in Insert mode'; key Escape; typ ':wq'; key Enter; sleep 0.5
+    check "$name: ...the word stays, and Insert mode too" "a napped|b ;;slow still in Insert mode" "$(paste -sd'|' - < "$f")"
 }
 if command -v nvim > /dev/null; then
     editor_tests nvim "nvim -u NONE"
@@ -339,6 +385,16 @@ key C-u; typ ';;boom'; until_line t:plain '$ ;;boom'
 key M-/
 until_has screen "ac: boom failed (exit 3): it broke" && ok "ac.bash: a failing program prints why" || not_ok "ac.bash: a failing program prints why" "$(screen | grep -v '^ *$' | tail -3)"
 until_line t:plain '$ ;;boom' && ok "...and the line stays as typed" || not_ok "...and the line stays as typed" "$(cur t:plain)"
+key C-u; key C-l; until_line t:plain '$'
+typ 'echo ;;nap'; until_line t:plain '$ echo ;;nap'
+key M-/
+until_has screen "echo ;;nap  " && until_has screen "nap · 1 s · Ctrl-C stops it" && ok "ac.bash: a slow program: the line, then a count" || not_ok "ac.bash: a slow program: the line, then a count" "$(screen | grep -v '^ *$' | tail -3)"
+until_line t:plain '$ echo napped' && ok "ac.bash: ...no limit: its output goes into the line after 3 s" || not_ok "ac.bash: ...no limit: its output goes into the line after 3 s" "$(cur t:plain)"
+key C-u; typ 'echo ;;slow'; until_line t:plain '$ echo ;;slow'
+key M-/; until_has screen "slow · 1 s"; key C-c
+until_has screen "ac: stopped slow; nothing typed" && ok "ac.bash: Ctrl-C stops it" || not_ok "ac.bash: Ctrl-C stops it" "$(screen | grep -v '^ *$' | tail -3)"
+until_line t:plain '$ echo ;;slow' && ok "ac.bash: ...and bash keeps the line" || not_ok "ac.bash: ...and bash keeps the line" "$(cur t:plain)"
+sleep 1.3; check "ac.bash: ...with nothing left running" 0 "$(ps -eo args | grep -cx 'sleep 30')"
 key C-u
 IN run-shell "$ROOT/ac.tmux"
 

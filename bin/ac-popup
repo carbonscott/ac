@@ -14,7 +14,11 @@
 #
 # A pick that is a program (an executable entry) is run first, by ac run, in
 # the pane's folder, and what it prints goes in by the same rules. If it
-# fails, nothing goes in and tmux shows ac run's message.
+# fails, nothing goes in and tmux shows ac run's message. A program still
+# running after 1 s gets a one-row note under the word, which takes the keys:
+# Esc stops it; b lets it finish in the background, its seconds counted in
+# the status line, and Alt-/ in this pane stops it. Its output is typed only
+# if the line is as it was; otherwise it goes into tmux's paste buffer.
 #
 # A bash that sourced shell/ac.bash handles the key itself: when that very
 # shell is at its prompt, this hands it Alt-/, so programs run in its own
@@ -29,7 +33,7 @@ while [ -L "$self" ]; do
 done
 ac=${AC_BIN:-$(cd "$(dirname "$self")" && pwd)/ac}
 
-msg() { local m="ac: ${1#ac: }"; tmux display-message ${client:+-c "$client"} "${m//#/##}"; }
+msg() { local m="ac: ${1#ac: }"; tmux display-message ${client:+-c "$client"} ${2:+-d "$2"} "${m//#/##}"; }
 
 # An entry's text, as ac complete encodes it on one line.
 decode() {
@@ -54,6 +58,99 @@ paste_ok() {
     v=$("$exe" -c 'echo $((BASH_VERSINFO[0] * 100 + BASH_VERSINFO[1]))' 2> /dev/null)
     [ "${v:-0}" -ge 501 ]
 }
+
+# --- programs: run one, with a note when it is slow -------------------------
+runner='' rdir='' rlimit=0
+
+run_start() { # in the background; $rdir/rc appears when it ends
+    local cmd
+    rdir=$(mktemp -d "${TMPDIR:-/tmp}/ac.XXXXXX") || return 1
+    rlimit=$(tmux show-option -gqv @ac-run-timeout); rlimit=${rlimit:-0}
+    cmd=$(tmux display-message -p -t "$pane" '#{pane_current_command}')
+    (
+        trap 'kill -TERM "$c" 2> /dev/null' TERM
+        cd "$dir" 2> /dev/null || cd
+        AC_LINE=${row:0:$((cx - ${#gone}))} AC_APP=$cmd AC_RUN_TIMEOUT=$rlimit \
+            "$ac" run "$list" "$name" ${argf:+"${argf#:}"} > "$rdir/out" 2> "$rdir/err" &
+        c=$!
+        wait "$c"; rc=$?
+        kill -0 "$c" 2> /dev/null && { wait "$c"; rc=$?; }   # the trap cut the wait short
+        echo "$rc" > "$rdir/rc.new" && mv "$rdir/rc.new" "$rdir/rc"
+    ) > /dev/null 2>&1 &
+    runner=$!
+}
+
+run_stop() { kill -TERM "$runner" 2> /dev/null; wait "$runner" 2> /dev/null; }
+
+# The note: a one-row popup under the word that counts, until the program
+# ends or a key is pressed: Esc leaves "stop" in $rdir/key, b leaves "bg".
+run_note() {
+    local w h=1 b=-B x y v maj min
+    v=$(tmux -V | sed 's/[^0-9.]//g'); maj=${v%%.*}; min=${v#*.}; min=${min%%.*}
+    [ "${maj:-0}" -gt 3 ] || { [ "${maj:-0}" -eq 3 ] && [ "${min:-0}" -ge 3 ]; } || { b='' h=3; }   # no -B before 3.3
+    w=$((${#name} + 40)); [ "$rlimit" -gt 0 ] && w=$((w + 4 + ${#rlimit})); [ -z "$b" ] && w=$((w + 2))
+    [ "$w" -gt "$ww" ] && w=$ww
+    x=$((pl + cx - ${#gone})); [ $((x + w)) -gt "$ww" ] && x=$((ww - w)); [ "$x" -lt 0 ] && x=0
+    if [ $((cy + 1 + h)) -gt "$ph" ] && [ "$cy" -ge "$h" ]; then y=$((top + pt + cy)); else y=$((top + pt + cy + 1 + h)); fi
+    printf 'R=%q NAME=%q LIM=%q\n' "$rdir" "$name" "$rlimit" > "$rdir/note"
+    cat >> "$rdir/note" <<'NOTE'
+trap 'echo stop > "$R/key"; exit 0' INT TERM HUP
+s=(⠋ ⠙ ⠹ ⠸ ⠼ ⠴ ⠦ ⠧ ⠇ ⠏) i=0 t=0.2 start=$((SECONDS - 1)) of=''
+[ "${BASH_VERSINFO[0]}" -ge 4 ] || t=1          # bash 3.2 reads with whole seconds only
+[ "$LIM" -gt 0 ] && of=" of $LIM"
+printf '\033[?25l'
+while [ ! -e "$R/rc" ]; do
+    printf '\r\033[33m%s\033[0m %s \033[2m·\033[0m \033[33m%d s%s\033[0m \033[2m· Esc stop · b background\033[0m\033[K' \
+        "${s[i % 10]}" "$NAME" $((SECONDS - start)) "$of"
+    i=$((i + 1)) k=''
+    IFS= read -rsn1 -t "$t" k
+    case $k in
+        $'\033') more=''; [ "$t" = 1 ] || IFS= read -rsn2 -t 0.05 more
+                 [ -n "$more" ] || { echo stop > "$R/key"; exit 0; } ;;   # Esc alone, not an arrow key
+        b | B) echo bg > "$R/key"; exit 0 ;;
+    esac
+done
+NOTE
+    tmux display-popup -E $b ${client:+-c "$client"} -t "$pane" -x "$x" -y "$y" -w "$w" -h "$h" "bash '$rdir/note'"
+}
+
+# b: the keys are back. Count in the status line until the program ends, or
+# until Alt-/ in this pane takes @ac-running away and stops it (then fail).
+run_background() {
+    local start=$((SECONDS - 1)) i=0 of='' s=(⠋ ⠙ ⠹ ⠸ ⠼ ⠴ ⠦ ⠧ ⠇ ⠏)
+    [ "$rlimit" -gt 0 ] && of=" of $rlimit"
+    tmux set-option -p -t "$pane" @ac-running "$runner $name"
+    while [ ! -e "$rdir/rc" ]; do
+        if [ $((i % 5)) -eq 0 ]; then
+            [ "$(tmux show-option -pqv -t "$pane" @ac-running)" = "$runner $name" ] || return 1
+            tmux display-message ${client:+-c "$client"} -d 1500 "${s[i / 5 % 10]} ac: $name in the background · $((SECONDS - start)) s$of · Alt-/ stops it"
+        fi
+        sleep 0.2; i=$((i + 1))
+    done
+    [ "$(tmux show-option -pqv -t "$pane" @ac-running)" = "$runner $name" ] || return 1
+    tmux set-option -pu -t "$pane" @ac-running
+}
+
+# After a wait the person could type: is the line, up to the cursor, as it was?
+line_unchanged() {
+    local cx2 cy2 now
+    read -r cx2 cy2 < <(tmux display-message -p -t "$pane" '#{cursor_x} #{cursor_y}')
+    [ "$cx2" = "$cx" ] && [ "$cy2" = "$cy" ] || return 1
+    now=$(tmux capture-pane -p -t "$pane" -S "$cy" -E "$cy")
+    printf -v now '%-*s' "$cx" "$now"
+    [ "${now:0:$cx}" = "${row:0:$cx}" ]
+}
+
+# Alt-/ in a pane whose program runs in the background stops it.
+running=$(tmux show-option -pqv -t "$pane" @ac-running 2> /dev/null)
+if [ -n "$running" ]; then
+    tmux set-option -pu -t "$pane" @ac-running
+    if kill -0 "${running%% *}" 2> /dev/null; then
+        kill -TERM "${running%% *}"
+        msg "stopped ${running#* }; nothing typed"
+        exit 0
+    fi
+fi
 
 # Is the pane's foreground process a bash that sourced ac.bash? It stored its
 # PID in the pane option @ac-bash; the terminal's foreground process group is
@@ -126,17 +223,30 @@ name=$(printf '%s\n' "$pick" | cut -f1)
 text=$(printf '%s\n' "$pick" | cut -f5)
 kind=$(printf '%s\n' "$pick" | cut -f6)
 gone=$trig$pre$argf                     # the typed text the pick replaces
+done_msg=''
 if [ "$kind" = run ]; then
     # Run it in the pane's folder; tmux's own folder and variables are not the
-    # pane's. ARG, if typed, is $1. On failure, show why and type nothing.
-    err=$(mktemp "${TMPDIR:-/tmp}/ac.XXXXXX") || exit 0
-    limit=$(tmux show-option -gqv @ac-run-timeout)
-    cmd=$(tmux display-message -p -t "$pane" '#{pane_current_command}')
-    if text=$(cd "$dir" 2> /dev/null || cd; AC_LINE=${row:0:$((cx - ${#gone}))} AC_APP=$cmd AC_RUN_TIMEOUT=${limit:-5} \
-        "$ac" run "$list" "$name" ${argf:+"${argf#:}"} 2> "$err"); then
-        rm -f "$err"
-    else
-        msg "$(tail -1 "$err")"; rm -f "$err"; exit 0
+    # pane's. ARG, if typed, is $1. No limit unless @ac-run-timeout sets one.
+    run_start || exit 0
+    i=0; while [ ! -e "$rdir/rc" ] && [ $i -lt 20 ]; do sleep 0.05; i=$((i + 1)); done
+    waited=''
+    if [ ! -e "$rdir/rc" ]; then                    # still running after 1 s
+        waited=1
+        run_note
+        case $(cat "$rdir/key" 2> /dev/null) in
+            bg) run_background || { wait "$runner" 2> /dev/null; rm -rf "$rdir"; exit 0; }   # stopped by Alt-/
+                done_msg="$name finished" ;;
+            *) [ -e "$rdir/rc" ] || { run_stop; rm -rf "$rdir"; msg "stopped $name; nothing typed"; exit 0; } ;;
+        esac
+    fi
+    wait "$runner" 2> /dev/null
+    if [ "$(cat "$rdir/rc")" != 0 ]; then msg "$(tail -1 "$rdir/err")"; rm -rf "$rdir"; exit 0; fi
+    text=$(cat "$rdir/out")
+    rm -rf "$rdir"
+    if [ -n "$waited" ] && ! line_unchanged; then
+        printf '%s' "$text" | tmux load-buffer - &&
+            msg "$name finished; the line changed, so its output is in the paste buffer: prefix ] pastes it" 8000
+        exit 0
     fi
 else
     if [ -n "$text" ]; then text=$(decode "$text"); else text=$name; fi
@@ -160,4 +270,5 @@ esac
 buf=ac-$$
 printf '%s' "$text" | tmux load-buffer -b "$buf" - &&
     tmux paste-buffer $mode -d -b "$buf" -t "$pane"
+[ -n "$done_msg" ] && msg "$done_msg"
 exit 0
