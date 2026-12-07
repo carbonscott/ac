@@ -20,6 +20,12 @@
 # the status line, and Alt-/ in this pane stops it. Its output is typed only
 # if the line is as it was; otherwise it goes into tmux's paste buffer.
 #
+# A menu (an executable .menu entry) prints choices: ac runs it, in the pane's
+# folder, when it is named in full, is the only match, or a rule names it, and
+# the popup offers its choices; the one picked is typed. Picked from a list,
+# a menu's choices open in the same place. A slow menu gets the same note,
+# without b: its choices are wanted now.
+#
 # A bash that sourced shell/ac.bash handles the key itself: when that very
 # shell is at its prompt, this hands it Alt-/, so programs run in its own
 # folder and with its own variables.
@@ -59,19 +65,21 @@ paste_ok() {
     [ "${v:-0}" -ge 501 ]
 }
 
-# --- programs: run one, with a note when it is slow -------------------------
-runner='' rdir='' rlimit=0
+# --- running ac: in the background, with a note when it is slow -------------
+runner='' rdir='' rlimit=0 rname='' waited=''
 
-run_start() { # in the background; $rdir/rc appears when it ends
-    local cmd
+# Run a command in the pane's folder, in the background; $rdir/rc appears when
+# it ends. tmux's own folder and variables are not the pane's. A menu that
+# ac complete runs writes its name to $rdir/name. No limit unless
+# @ac-run-timeout sets one.
+run_start() { # name command...
+    rname=$1; shift
     rdir=$(mktemp -d "${TMPDIR:-/tmp}/ac.XXXXXX") || return 1
     rlimit=$(tmux show-option -gqv @ac-run-timeout); rlimit=${rlimit:-0}
-    cmd=$(tmux display-message -p -t "$pane" '#{pane_current_command}')
     (
         trap 'kill -TERM "$c" 2> /dev/null' TERM
         cd "$dir" 2> /dev/null || cd
-        AC_LINE=${row:0:$((cx - ${#gone}))} AC_APP=$cmd AC_RUN_TIMEOUT=$rlimit \
-            "$ac" run "$list" "$name" ${argf:+"${argf#:}"} > "$rdir/out" 2> "$rdir/err" &
+        AC_APP=$app AC_RUN_TIMEOUT=$rlimit AC_STATUS=$rdir/name "$@" > "$rdir/out" 2> "$rdir/err" &
         c=$!
         wait "$c"; rc=$?
         kill -0 "$c" 2> /dev/null && { wait "$c"; rc=$?; }   # the trap cut the wait short
@@ -82,32 +90,56 @@ run_start() { # in the background; $rdir/rc appears when it ends
 
 run_stop() { kill -TERM "$runner" 2> /dev/null; wait "$runner" 2> /dev/null; }
 
-# The note: a one-row popup under the word that counts, until the program
-# ends or a key is pressed: Esc leaves "stop" in $rdir/key, b leaves "bg".
-run_note() {
+# Wait for the run; after 1 s, the note. If it is stopped, by Esc or (after
+# b) by Alt-/ in this pane, say so and end here. BG is 1 if b may send the
+# run to the background.
+run_wait() { # bg
+    local i=0
+    # Most runs end in milliseconds: look often at first, then every 0.1 s.
+    # Few sleeps in all, as each starts a process, which is slow on macOS.
+    while [ ! -e "$rdir/rc" ] && [ $i -lt 14 ]; do
+        if [ $i -lt 5 ]; then sleep 0.02; else sleep 0.1; fi
+        i=$((i + 1))
+    done
+    [ -e "$rdir/rc" ] && return 0
+    waited=1
+    [ -n "$rname" ] || rname=$(cat "$rdir/name" 2> /dev/null)
+    rname=${rname:-a menu}
+    run_note "$1"
+    case $(cat "$rdir/key" 2> /dev/null) in
+        bg) run_background || { wait "$runner" 2> /dev/null; rm -rf "$rdir"; exit 0; }   # stopped by Alt-/
+            done_msg="$rname finished" ;;
+        *) [ -e "$rdir/rc" ] || { run_stop; rm -rf "$rdir"; msg "stopped $rname; nothing typed"; exit 0; } ;;
+    esac
+}
+
+# The note: a one-row popup under the word that counts, until the run ends
+# or a key is pressed: Esc leaves "stop" in $rdir/key, b (if BG) leaves "bg".
+run_note() { # bg
     local w h=1 b=-B x y v maj min
     v=$(tmux -V | sed 's/[^0-9.]//g'); maj=${v%%.*}; min=${v#*.}; min=${min%%.*}
     [ "${maj:-0}" -gt 3 ] || { [ "${maj:-0}" -eq 3 ] && [ "${min:-0}" -ge 3 ]; } || { b='' h=3; }   # no -B before 3.3
-    w=$((${#name} + 40)); [ "$rlimit" -gt 0 ] && w=$((w + 4 + ${#rlimit})); [ -z "$b" ] && w=$((w + 2))
+    w=$((${#rname} + 26)); [ "$1" = 1 ] && w=$((w + 14)); [ "$rlimit" -gt 0 ] && w=$((w + 4 + ${#rlimit})); [ -z "$b" ] && w=$((w + 2))
     [ "$w" -gt "$ww" ] && w=$ww
     x=$((pl + cx - ${#gone})); [ $((x + w)) -gt "$ww" ] && x=$((ww - w)); [ "$x" -lt 0 ] && x=0
     if [ $((cy + 1 + h)) -gt "$ph" ] && [ "$cy" -ge "$h" ]; then y=$((top + pt + cy)); else y=$((top + pt + cy + 1 + h)); fi
-    printf 'R=%q NAME=%q LIM=%q\n' "$rdir" "$name" "$rlimit" > "$rdir/note"
+    printf 'R=%q NAME=%q LIM=%q BG=%q\n' "$rdir" "$rname" "$rlimit" "$1" > "$rdir/note"
     cat >> "$rdir/note" <<'NOTE'
 trap 'echo stop > "$R/key"; exit 0' INT TERM HUP
-s=(⠋ ⠙ ⠹ ⠸ ⠼ ⠴ ⠦ ⠧ ⠇ ⠏) i=0 t=0.2 start=$((SECONDS - 1)) of=''
+s=(⠋ ⠙ ⠹ ⠸ ⠼ ⠴ ⠦ ⠧ ⠇ ⠏) i=0 t=0.2 start=$((SECONDS - 1)) of='' keys='Esc stops it'
 [ "${BASH_VERSINFO[0]}" -ge 4 ] || t=1          # bash 3.2 reads with whole seconds only
 [ "$LIM" -gt 0 ] && of=" of $LIM"
+[ "$BG" = 1 ] && keys='Esc stop · b background'
 printf '\033[?25l'
 while [ ! -e "$R/rc" ]; do
-    printf '\r\033[33m%s\033[0m %s \033[2m·\033[0m \033[33m%d s%s\033[0m \033[2m· Esc stop · b background\033[0m\033[K' \
-        "${s[i % 10]}" "$NAME" $((SECONDS - start)) "$of"
+    printf '\r\033[33m%s\033[0m %s \033[2m·\033[0m \033[33m%d s%s\033[0m \033[2m· %s\033[0m\033[K' \
+        "${s[i % 10]}" "$NAME" $((SECONDS - start)) "$of" "$keys"
     i=$((i + 1)) k=''
     IFS= read -rsn1 -t "$t" k
     case $k in
         $'\033') more=''; [ "$t" = 1 ] || IFS= read -rsn2 -t 0.05 more
                  [ -n "$more" ] || { echo stop > "$R/key"; exit 0; } ;;   # Esc alone, not an arrow key
-        b | B) echo bg > "$R/key"; exit 0 ;;
+        b | B) [ "$BG" = 1 ] && { echo bg > "$R/key"; exit 0; } ;;
     esac
 done
 NOTE
@@ -119,15 +151,15 @@ NOTE
 run_background() {
     local start=$((SECONDS - 1)) i=0 of='' s=(⠋ ⠙ ⠹ ⠸ ⠼ ⠴ ⠦ ⠧ ⠇ ⠏)
     [ "$rlimit" -gt 0 ] && of=" of $rlimit"
-    tmux set-option -p -t "$pane" @ac-running "$runner $name"
+    tmux set-option -p -t "$pane" @ac-running "$runner $rname"
     while [ ! -e "$rdir/rc" ]; do
         if [ $((i % 5)) -eq 0 ]; then
-            [ "$(tmux show-option -pqv -t "$pane" @ac-running)" = "$runner $name" ] || return 1
-            tmux display-message ${client:+-c "$client"} -d 1500 "${s[i / 5 % 10]} ac: $name in the background · $((SECONDS - start)) s$of · Alt-/ stops it"
+            [ "$(tmux show-option -pqv -t "$pane" @ac-running)" = "$runner $rname" ] || return 1
+            tmux display-message ${client:+-c "$client"} -d 1500 "${s[i / 5 % 10]} ac: $rname in the background · $((SECONDS - start)) s$of · Alt-/ stops it"
         fi
         sleep 0.2; i=$((i + 1))
     done
-    [ "$(tmux show-option -pqv -t "$pane" @ac-running)" = "$runner $name" ] || return 1
+    [ "$(tmux show-option -pqv -t "$pane" @ac-running)" = "$runner $rname" ] || return 1
     tmux set-option -pu -t "$pane" @ac-running
 }
 
@@ -139,6 +171,79 @@ line_unchanged() {
     now=$(tmux capture-pane -p -t "$pane" -S "$cy" -E "$cy")
     printf -v now '%-*s' "$cx" "$now"
     [ "${now:0:$cx}" = "${row:0:$cx}" ]
+}
+
+# --- asking ac, and choosing ------------------------------------------------
+# Ask ac about TEXT; sets out, or says why not and ends here. A menu it runs
+# may be slow: the note then, without b.
+ask() { # text [menu name]
+    local rc
+    run_start "${2-}" "$ac" complete --menu "$1" || exit 0
+    run_wait 0
+    wait "$runner" 2> /dev/null
+    rc=$(cat "$rdir/rc") out=$(cat "$rdir/out")
+    case $rc in
+        0) ;;
+        1) rm -rf "$rdir"; msg "nothing to complete here"; exit 0 ;;
+        *) msg "$(tail -1 "$rdir/err")"; rm -rf "$rdir"; exit 0 ;;
+    esac
+    rm -rf "$rdir"
+    [ -n "$out" ] || { msg "no match"; exit 0; }
+    # Each line: PRE NAME DISPLAY [TRIGGER LIST TEXT [KIND ARG]]
+    pre=${out%%$'\t'*}
+    first=$(printf '%s\n' "$out" | head -1)
+    trig=$(printf '%s\n' "$first" | cut -f4)
+    list=$(printf '%s\n' "$first" | cut -f5)
+    argf=$(printf '%s\n' "$first" | cut -f8)       # ":ARG" after a program's name, or empty
+    n=$(printf '%s\n' "$out" | wc -l | tr -d ' ')
+    texts=$(printf '%s\n' "$out" | cut -f6 | grep -c .)
+}
+
+# Set pick to one line of $out, less its PRE: one match of one line, or a
+# program, at once; else from fzf, in a popup under the word, which starts at
+# column START. Empty if Esc closed it.
+choose() { # start
+    local tmp wide w h preview x y
+    pick=''
+    if [ "$n" -eq 1 ]; then
+        pick=$(printf '%s\n' "$out" | cut -f2-)
+        if [ "$(printf '%s\n' "$pick" | cut -f6)" != run ]; then    # a program runs at once
+            case $(printf '%s\n' "$pick" | cut -f5) in *%0A*) pick='' ;; esac   # several lines: show them first
+        fi
+        [ -n "$pick" ] && return 0
+    fi
+    command -v fzf > /dev/null || { msg "fzf is not installed"; exit 0; }
+    tmp=$(mktemp -d "${TMPDIR:-/tmp}/ac.XXXXXX") || exit 0
+    printf '%s\n' "$out" | cut -f2- > "$tmp/in"
+    # Size: the widest row plus border and fzf's pointer; height: border 2,
+    # query 1, separator 1, then up to 8 rows. Text gets a preview on the right.
+    wide=$(printf '%s\n' "$out" | awk -F'\t' '{ d = $3; gsub(/\033\[[0-9;]*m/, "", d); if (length(d) > m) m = length(d) } END { print m + 0 }')
+    w=$((wide + 7)); [ "$w" -lt 24 ] && w=24
+    h=$((n < 8 ? n + 4 : 12))
+    preview=''
+    if [ "$texts" -gt 0 ]; then
+        [ "$w" -gt 44 ] && w=44
+        w=$((w + 60)) h=16
+        [ "$h" -gt $((wh - 1)) ] && h=$((wh - 1))
+        # A program's or a menu's preview says where it will run; it runs only when picked.
+        printf -v preview ' --preview=%q --preview-window=right,60%%,wrap' \
+            "case {6} in run) printf '\\033[33m▶ runs when picked, in %s\\033[0m\\n\\n' \"\$AC_DIR\" ;; menu) printf '\\033[36m≡ a menu: picked, it runs in %s and offers what it prints\\033[0m\\n\\n' \"\$AC_DIR\" ;; esac; $(printf '%q' "$ac") show $list {1}"
+    fi
+    [ "$w" -gt "$ww" ] && w=$ww
+    x=$((pl + $1)); [ $((x + w)) -gt "$ww" ] && x=$((ww - w)); [ "$x" -lt 0 ] && x=0
+    # -y is the popup's bottom edge: below the cursor row, or above it if no room.
+    if [ $((cy + 1 + h)) -gt "$ph" ] && [ "$cy" -ge "$h" ]; then
+        y=$((top + pt + cy))
+    else
+        y=$((top + pt + cy + 1 + h))
+    fi
+    # --tiebreak=index: among equally good matches, the list's own order, so a
+    # menu that prints newest first stays so (fzf's default puts the shortest first).
+    printf 'export SHELL=/bin/sh AC_DIR=%q\nexec fzf --ansi --reverse --no-info --tiebreak=index -d %q --with-nth 2 --query=%q%s < %q > %q\n' \
+        "${dir/#$HOME/\~}" '\t' "$pre" "$preview" "$tmp/in" "$tmp/out" > "$tmp/run"
+    tmux display-popup -E ${client:+-c "$client"} -t "$pane" -x "$x" -y "$y" -w "$w" -h "$h" "bash '$tmp/run'"
+    pick=$(cat "$tmp/out" 2> /dev/null)
+    rm -rf "$tmp"
 }
 
 # Alt-/ in a pane whose program runs in the background stops it.
@@ -165,80 +270,35 @@ read -r cx cy pl pt ph ww wh top < <(tmux display-message -p -t "$pane" \
     '#{cursor_x} #{cursor_y} #{pane_left} #{pane_top} #{pane_height} #{window_width} #{window_height} #{?#{==:#{status-position},top},1,0}')
 row=$(tmux capture-pane -p -t "$pane" -S "$cy" -E "$cy")
 printf -v row '%-*s' "$cx" "$row"        # capture-pane drops trailing spaces
-out=$("$ac" complete --menu "${row:0:$cx}") || { msg "nothing to complete here"; exit 0; }
-[ -n "$out" ] || { msg "no match"; exit 0; }
-# Each line: PRE NAME DISPLAY [TRIGGER LIST TEXT [KIND ARG]]
-pre=${out%%$'\t'*}
-first=$(printf '%s\n' "$out" | head -1)
-trig=$(printf '%s\n' "$first" | cut -f4)
-list=$(printf '%s\n' "$first" | cut -f5)
-argf=$(printf '%s\n' "$first" | cut -f8)       # ":ARG" after a program's name, or empty
-n=$(printf '%s\n' "$out" | wc -l | tr -d ' ')
-texts=$(printf '%s\n' "$out" | cut -f6 | grep -c .)
 dir=$(tmux display-message -p -t "$pane" '#{pane_current_path}')
+app=$(tmux display-message -p -t "$pane" '#{pane_current_command}')
+gone=${row:0:$cx}; gone=${gone##*[[:space:]]}   # the word, until ac says: for the note's place
 
-pick=''
-if [ "$n" -eq 1 ]; then
-    pick=$(printf '%s\n' "$out" | cut -f2-)
-    if [ "$(printf '%s\n' "$pick" | cut -f6)" != run ]; then    # a program runs at once
-        case $(printf '%s\n' "$pick" | cut -f5) in *%0A*) pick='' ;; esac   # several lines: show them first
-    fi
-fi
-if [ -z "$pick" ]; then
-    command -v fzf > /dev/null || { msg "fzf is not installed"; exit 0; }
-    tmp=$(mktemp -d "${TMPDIR:-/tmp}/ac.XXXXXX") || exit 0
-    printf '%s\n' "$out" | cut -f2- > "$tmp/in"
-    # Size: the widest row plus border and fzf's pointer; height: border 2,
-    # query 1, separator 1, then up to 8 rows. Text gets a preview on the right.
-    wide=$(printf '%s\n' "$out" | awk -F'\t' '{ d = $3; gsub(/\033\[[0-9;]*m/, "", d); if (length(d) > m) m = length(d) } END { print m + 0 }')
-    w=$((wide + 7)); [ "$w" -lt 24 ] && w=24
-    h=$((n < 8 ? n + 4 : 12))
-    preview=''
-    if [ "$texts" -gt 0 ]; then
-        [ "$w" -gt 44 ] && w=44
-        w=$((w + 60)) h=16
-        [ "$h" -gt $((wh - 1)) ] && h=$((wh - 1))
-        # A program's preview says where it will run; it runs only when picked.
-        printf -v preview ' --preview=%q --preview-window=right,60%%,wrap' \
-            "[ {6} = run ] && printf '\\033[33m▶ runs when picked, in %s\\033[0m\\n\\n' \"\$AC_DIR\"; $(printf '%q' "$ac") show $list {1}"
-    fi
-    [ "$w" -gt "$ww" ] && w=$ww
-    x=$((pl + cx - ${#trig} - ${#pre} - ${#argf})); [ $((x + w)) -gt "$ww" ] && x=$((ww - w)); [ "$x" -lt 0 ] && x=0
-    # -y is the popup's bottom edge: below the cursor row, or above it if no room.
-    if [ $((cy + 1 + h)) -gt "$ph" ] && [ "$cy" -ge "$h" ]; then
-        y=$((top + pt + cy))
-    else
-        y=$((top + pt + cy + 1 + h))
-    fi
-    printf 'export SHELL=/bin/sh AC_DIR=%q\nexec fzf --ansi --reverse --no-info -d %q --with-nth 2 --query=%q%s < %q > %q\n' \
-        "${dir/#$HOME/\~}" '\t' "$pre" "$preview" "$tmp/in" "$tmp/out" > "$tmp/run"
-    tmux display-popup -E ${client:+-c "$client"} -t "$pane" -x "$x" -y "$y" -w "$w" -h "$h" "bash '$tmp/run'"
-    pick=$(cat "$tmp/out" 2> /dev/null)
-    rm -rf "$tmp"
-fi
+ask "${row:0:$cx}"
+gone=$trig$pre$argf                     # the typed text the pick replaces
+start=$((cx - ${#gone}))                # the column where it starts
+choose "$start"
 [ -n "$pick" ] || exit 0
 
 # The pick's line: NAME DISPLAY [TRIGGER LIST TEXT [KIND ARG]]
 name=$(printf '%s\n' "$pick" | cut -f1)
 text=$(printf '%s\n' "$pick" | cut -f5)
 kind=$(printf '%s\n' "$pick" | cut -f6)
-gone=$trig$pre$argf                     # the typed text the pick replaces
-done_msg=''
+if [ "$kind" = menu ]; then
+    # A menu picked from a list: ask again as if its name had been typed in
+    # full, and offer its choices in the same place. What was typed goes.
+    ask "${row:0:$start}$trig$name" "$name"
+    choose "$start"
+    [ -n "$pick" ] || exit 0
+    name=$(printf '%s\n' "$pick" | cut -f1)
+    text=$(printf '%s\n' "$pick" | cut -f5)
+    kind=$(printf '%s\n' "$pick" | cut -f6)
+fi
+done_msg='' waited=''
 if [ "$kind" = run ]; then
-    # Run it in the pane's folder; tmux's own folder and variables are not the
-    # pane's. ARG, if typed, is $1. No limit unless @ac-run-timeout sets one.
-    run_start || exit 0
-    i=0; while [ ! -e "$rdir/rc" ] && [ $i -lt 20 ]; do sleep 0.05; i=$((i + 1)); done
-    waited=''
-    if [ ! -e "$rdir/rc" ]; then                    # still running after 1 s
-        waited=1
-        run_note
-        case $(cat "$rdir/key" 2> /dev/null) in
-            bg) run_background || { wait "$runner" 2> /dev/null; rm -rf "$rdir"; exit 0; }   # stopped by Alt-/
-                done_msg="$name finished" ;;
-            *) [ -e "$rdir/rc" ] || { run_stop; rm -rf "$rdir"; msg "stopped $name; nothing typed"; exit 0; } ;;
-        esac
-    fi
+    # Run it in the pane's folder. ARG, if typed, is $1.
+    run_start "$name" env AC_LINE="${row:0:$start}" "$ac" run "$list" "$name" ${argf:+"${argf#:}"} || exit 0
+    run_wait 1
     wait "$runner" 2> /dev/null
     if [ "$(cat "$rdir/rc")" != 0 ]; then msg "$(tail -1 "$rdir/err")"; rm -rf "$rdir"; exit 0; fi
     text=$(cat "$rdir/out")

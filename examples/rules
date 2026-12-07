@@ -3,8 +3,10 @@
 # CONTEXT is a bash regex; ac adds the word pattern after it itself.
 # A trigger rule, "LIST:trigger TEXT", offers LIST when the word you type
 # starts with TEXT, and the pick replaces TEXT too: ;;bash becomes the script.
+# A rule may name a menu, LIST/NAME: there the word narrows the menu's choices.
 # Manage them with: ac rules, ac rule add [--trigger] LIST CONTEXT, ac rule rm N
 themes    TERM_THEME=
 themes    (^|[[:space:]])theme[[:space:]]+
 bg        BG_COLOR=
 text-snippets:trigger ;;
+text-snippets/lists (^|[[:space:]])ac[[:space:]]+(ls|show|edit|add|rm|run)[[:space:]]+

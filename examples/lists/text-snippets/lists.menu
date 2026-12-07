@@ -1,0 +1,10 @@
+#!/bin/sh
+# the lists in this store: after ac ls, ac edit and the like
+cd "$AC_HOME/lists" || exit 1
+for f in *; do
+    case $f in
+        *.tsv) printf '%s\t\t%s words\n' "${f%.tsv}" "$(grep -c '^[^#]' "$f")" ;;
+        *~) ;;
+        *) [ -d "$f" ] && printf '%s\t\t%s entries\n' "$f" "$(ls "$f" | grep -vc '~$')" ;;
+    esac
+done

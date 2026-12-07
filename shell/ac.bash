@@ -6,7 +6,8 @@
 # is run here, in this shell's folder and with its variables, and what it
 # prints goes into the line; if it fails, its message is printed instead.
 # While it runs, Ctrl-C or Esc stop it (the line stays), and after 1 s a note
-# counts its seconds.
+# counts its seconds. A menu (an executable .menu entry) prints choices, which
+# fzf offers; the one picked goes into the line. A slow menu gets the same note.
 # Inside tmux, the popup hands this shell the key while it waits at its
 # prompt (it stores its PID in the pane option @ac-bash); in any other
 # program in the pane, tmux's popup answers as before.
@@ -15,18 +16,21 @@
 # Needs bash 4 or later (READLINE_LINE); on older bash it does nothing.
 [ "${BASH_VERSINFO[0]:-0}" -ge 4 ] || return 0 2> /dev/null
 
-# Run a program; print what it printed, or say why not on stderr and fail.
-# The terminal's signal keys are off while it runs, so Ctrl-C reaches this
-# loop and not bash, which would drop the line; keys are read with dd, as
-# bash's own read -n turns them back on. bash clears its line while a bind -x
-# command runs, so after 1 s the note repeats the line, then counts.
-_ac_wait() { # list name argf line-before-the-word line-up-to-the-cursor
-    local d tty=/dev/tty old k t0 el i=0 shown='' runner of='' note w=$((${COLUMNS:-80} - 1)) text
+# Run a command of ac's: a program, or a lookup that may run a menu. Print
+# its output, or say why not on stderr (if it says) and fail with its exit
+# code. The terminal's signal keys are off while it runs, so Ctrl-C reaches
+# this loop and not bash, which would drop the line; keys are read with dd,
+# as bash's own read -n turns them back on. bash clears its line while a
+# bind -x command runs, so after 1 s the note repeats the line, then counts.
+# With no NAME, the note names the menu the lookup runs.
+_ac_wait() { # name line-up-to-the-cursor command...
+    local name=$1 d tty=/dev/tty old k t0 el i=0 shown='' runner of='' note w=$((${COLUMNS:-80} - 1)) text rc err
     local -a sp=(⠋ ⠙ ⠹ ⠸ ⠼ ⠴ ⠦ ⠧ ⠇ ⠏)
+    set -- "$2" "${@:3}"
     d=$(mktemp -d "${TMPDIR:-/tmp}/ac.XXXXXX") || return 1
     (
         trap 'kill -TERM "$c" 2> /dev/null' TERM
-        AC_LINE=$4 AC_APP=bash ac run "$1" "$2" ${3:+"${3#:}"} > "$d/out" 2> "$d/err" &
+        AC_APP=bash AC_STATUS=$d/name "${@:2}" > "$d/out" 2> "$d/err" &
         c=$!
         wait "$c"; rc=$?
         kill -0 "$c" 2> /dev/null && { wait "$c"; rc=$?; }   # the trap cut the wait short
@@ -39,18 +43,19 @@ _ac_wait() { # list name argf line-before-the-word line-up-to-the-cursor
     t0=${EPOCHREALTIME/[.,]/}
     while [ ! -e "$d/rc" ]; do
         k=$(dd bs=1 count=1 2> /dev/null < "$tty")
+        [ -n "$name" ] || name=$(cat "$d/name" 2> /dev/null)
         if [ "$k" = $'\003' ] || { [ "$k" = $'\033' ] && [ -z "$(dd bs=2 count=1 2> /dev/null < "$tty")" ]; }; then
             kill -TERM "$runner" 2> /dev/null; wait "$runner" 2> /dev/null
             stty "$old" < "$tty" 2> /dev/null
             printf '\r\033[K' > "$tty"
-            printf 'ac: stopped %s; nothing typed\n' "$2" >&2
+            printf 'ac: stopped %s; nothing typed\n' "${name:-the menu}" >&2
             rm -rf "$d"; return 1
         fi
         i=$((i + 1))
         if [ -n "$t0" ]; then el=$(((${EPOCHREALTIME/[.,]/} - t0) / 1000000)); else el=$((i / 10)); fi
         if [ "$el" -ge 1 ]; then
-            note="  ${sp[i % 10]} $2 · $el s$of · Ctrl-C stops it"
-            text=$5
+            note="  ${sp[i % 10]} ${name:-a menu} · $el s$of · Ctrl-C stops it"
+            text=$1
             [ $((${#text} + ${#note})) -le "$w" ] || text="…${text:$((${#text} + ${#note} + 1 - w))}"
             printf '\r%s\033[33m%s\033[0m\033[K' "$text" "${note:0:$w}" > "$tty"
             shown=1
@@ -59,52 +64,75 @@ _ac_wait() { # list name argf line-before-the-word line-up-to-the-cursor
     stty "$old" < "$tty" 2> /dev/null
     [ -n "$shown" ] && printf '\r\033[K' > "$tty"
     wait "$runner" 2> /dev/null
-    if [ "$(cat "$d/rc")" != 0 ]; then
-        printf '%s\n' "$(tail -1 "$d/err")" >&2
-        rm -rf "$d"; return 1
+    rc=$(cat "$d/rc")
+    if [ "$rc" != 0 ]; then
+        err=$(tail -1 "$d/err")
+        [ -n "$err" ] && printf '%s\n' "$err" >&2
+        rm -rf "$d"; return "$rc"
     fi
     cat "$d/out"
     rm -rf "$d"
 }
 
-_ac_readline() {
-    local line=${READLINE_LINE:0:READLINE_POINT} out first pre trig list argf n before pick name text kind gone err
-    out=$(ac complete --menu "$line") && [ -n "$out" ] || return 0
-    # Each line: PRE NAME DISPLAY [TRIGGER LIST TEXT [KIND ARG]]
-    first=${out%%$'\n'*}
+# The fields of the first line of $out: PRE NAME DISPLAY [TRIGGER LIST TEXT [KIND ARG]]
+_ac_fields() {
+    local first=${out%%$'\n'*}
     pre=$(printf '%s\n' "$first" | cut -f1)
     trig=$(printf '%s\n' "$first" | cut -f4)
     list=$(printf '%s\n' "$first" | cut -f5)
     argf=$(printf '%s\n' "$first" | cut -f8)     # ":ARG" after a program's name, or empty
     n=$(printf '%s\n' "$out" | wc -l)
+}
+
+# Set pick to one line of $out, less its PRE: one match of one line, or a
+# program, at once; else from fzf. Fails if Esc closed it.
+_ac_choose() {
+    local before
     pick=''
     if [ "$n" -eq 1 ]; then
         pick=$(printf '%s\n' "$out" | cut -f2-)
         if [ "$(printf '%s\n' "$pick" | cut -f6)" != run ]; then    # a program runs at once
             case $(printf '%s\n' "$pick" | cut -f5) in *%0A*) pick='' ;; esac   # several lines: show them first
         fi
+        [ -n "$pick" ] && return 0
     fi
-    if [ -z "$pick" ]; then
-        # bash clears the line before running a bind -x command, and fzf draws
-        # on that row, so fzf's prompt shows the text before the word instead.
-        before=${line:0:$((${#line} - ${#trig} - ${#pre} - ${#argf}))}$trig
-        [ ${#before} -le 40 ] || before="…${before:$((${#before} - 39))}"
-        local -a preview=()
-        if printf '%s\n' "$out" | cut -f6 | grep -q .; then
-            preview=(--height=16 "--preview=[ {6} = run ] && printf '\\033[33m▶ runs when picked, in %s\\033[0m\\n\\n' \"\$AC_DIR\"; $(printf '%q' "$(command -v ac)") show $list {1}" --preview-window=right,60%,wrap)
-        fi
-        pick=$(printf '%s\n' "$out" | cut -f2- |
-            AC_DIR=${PWD/#$HOME/\~} SHELL=/bin/sh fzf --ansi --height=12 --reverse --no-info -d '\t' --with-nth 2 \
-                --prompt="${before:-> }" --query="$pre" "${preview[@]}")
+    # bash clears the line before running a bind -x command, and fzf draws
+    # on that row, so fzf's prompt shows the text before the word instead.
+    before=$start$trig
+    [ ${#before} -le 40 ] || before="…${before:$((${#before} - 39))}"
+    local -a preview=()
+    if printf '%s\n' "$out" | cut -f6 | grep -q .; then
+        preview=(--height=16 "--preview=case {6} in run) printf '\\033[33m▶ runs when picked, in %s\\033[0m\\n\\n' \"\$AC_DIR\" ;; menu) printf '\\033[36m≡ a menu: picked, it runs in %s and offers what it prints\\033[0m\\n\\n' \"\$AC_DIR\" ;; esac; $(printf '%q' "$(command -v ac)") show $list {1}" --preview-window=right,60%,wrap)
     fi
-    [ -n "$pick" ] || return 0
+    pick=$(printf '%s\n' "$out" | cut -f2- |
+        AC_DIR=${PWD/#$HOME/\~} SHELL=/bin/sh fzf --ansi --height=12 --reverse --no-info --tiebreak=index -d '\t' --with-nth 2 \
+            --prompt="${before:-> }" --query="$pre" "${preview[@]}")
+    [ -n "$pick" ]
+}
+
+_ac_readline() {
+    local line=${READLINE_LINE:0:READLINE_POINT} out pre trig list argf n pick name text kind gone start
+    out=$(_ac_wait '' "$line" ac complete --menu "$line") && [ -n "$out" ] || return 0
+    _ac_fields
+    gone=$((${#trig} + ${#pre} + ${#argf}))   # the typed text the pick replaces
+    start=${line:0:$((${#line} - gone))}      # the line before it
+    _ac_choose || return 0
     # The pick's line: NAME DISPLAY [TRIGGER LIST TEXT [KIND ARG]]
     name=$(printf '%s\n' "$pick" | cut -f1)
     text=$(printf '%s\n' "$pick" | cut -f5)
     kind=$(printf '%s\n' "$pick" | cut -f6)
-    gone=$((${#trig} + ${#pre} + ${#argf}))   # the typed text the pick replaces
+    if [ "$kind" = menu ]; then
+        # A menu picked from a list: ask again as if its name had been typed
+        # in full, and offer its choices. What was typed goes.
+        out=$(_ac_wait "$name" "$line" ac complete --menu "$start$trig$name") && [ -n "$out" ] || return 0
+        _ac_fields
+        _ac_choose || return 0
+        name=$(printf '%s\n' "$pick" | cut -f1)
+        text=$(printf '%s\n' "$pick" | cut -f5)
+        kind=$(printf '%s\n' "$pick" | cut -f6)
+    fi
     if [ "$kind" = run ]; then
-        text=$(_ac_wait "$list" "$name" "$argf" "${line:0:$((${#line} - gone))}" "$line") || return 0
+        text=$(_ac_wait "$name" "$line" env AC_LINE="$start" ac run "$list" "$name" ${argf:+"${argf#:}"}) || return 0
     elif [ -n "$text" ]; then
         text=${text//"%0A"/$'\n'}; text=${text//"%09"/$'\t'}; text=${text//"%25"/%}
     else

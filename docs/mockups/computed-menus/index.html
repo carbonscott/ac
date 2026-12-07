@@ -1,0 +1,428 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ac: computed menus</title>
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&family=Geist+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+/* VOICE work: a design exploration, the fifth mock-up for ac, before anything is built
+   IDEA the same sonoran-dusk tmux window; a script prints the choices and ac's popup offers them, beside the script file itself
+   PICTURE a live mock terminal where Alt-/ runs a menu script and opens its choices, next to the .menu file and what it prints
+   COLOUR white or near-black ground, warm ink, dusk amber #e8a860 as the one accent; teal marks a menu in the popup
+   TYPE Geist 600 + Geist, Geist Mono inside the terminal and code
+   LAYOUT title across the top; terminal two thirds, the script one third; then the mechanism, the contract, and the choices; stacks below 900px */
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#12100e);--ink:light-dark(#1a1612,#efe7dc);--mute:light-dark(#5f574e,#a89c8e);--rule:light-dark(#e7e1d9,#2e2925);--panel:light-dark(#f7f3ee,#1b1815);--amber:#e8a860;--amberink:light-dark(#8a4f12,#f0b878);--amberbg:light-dark(#fbefe0,#2e2216);--tbg:#171412;--tfg:#eadfce;--tdim:#8a7d6f;--bad:light-dark(#a3301b,#f08a74);--badbg:light-dark(#fbe9e4,#2c1a15)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Geist,system-ui,sans-serif;overflow-x:clip}
+.band{padding-block:clamp(24px,3.5vw,48px);padding-inline:max(5vw,16px)}
+.wrap{max-width:1240px;margin:0 auto}
+h1{font-size:clamp(32px,4.4vw,46px);line-height:1.05;letter-spacing:-.02em;margin:0 0 14px;text-wrap:balance;font-weight:650}
+h2{font-size:23px;line-height:1.15;letter-spacing:-.01em;margin:0 0 12px;font-weight:620}
+h3{font-size:16px;margin:0}
+p{margin:0 0 12px;max-width:70ch}
+.lede{font-size:18px;max-width:74ch}
+code,pre,.mono{font-family:'Geist Mono',ui-monospace,Menlo,monospace}
+code{font-size:.92em;overflow-wrap:anywhere}
+a{color:var(--amberink)}
+.top{border-bottom:1px solid var(--rule);padding-bottom:20px}
+.tag{display:inline-block;font-size:14px;padding:3px 10px;border-radius:99px;background:var(--panel);border:1px solid var(--rule);color:var(--mute);margin-bottom:12px}
+.ctl{display:flex;flex-wrap:wrap;gap:10px 14px;align-items:center;margin-bottom:12px}
+.ctl>span{color:var(--mute);font-size:15px}
+.seg{display:flex;flex-wrap:wrap;border:1px solid var(--rule);border-radius:10px;overflow:hidden}
+.seg label{position:relative;cursor:pointer}
+.seg input{position:absolute;opacity:0}
+.seg span{display:block;padding:10px 14px;min-height:44px;font-size:15px;border-right:1px solid var(--rule)}
+.seg label:last-child span{border-right:0}
+.seg input:checked+span{background:var(--ink);color:var(--bg)}
+.seg input:focus-visible+span{outline:2px solid var(--amber);outline-offset:-3px}
+.seg code{font-size:14px}
+.stage{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,1fr);gap:24px;align-items:start}
+.term{position:relative;background:var(--tbg);color:var(--tfg);border-radius:10px;overflow:hidden}
+.title{display:flex;gap:7px;align-items:center;padding:9px 12px;background:#221d19;font-size:13px;color:var(--tdim)}
+.title i{width:11px;height:11px;border-radius:50%;background:#3a322b}
+.scr{position:relative;font:15px/1.5 'Geist Mono',ui-monospace,Menlo,monospace;padding:10px 14px;height:calc(12*1.5em + 20px);overflow:hidden}
+.ln{white-space:pre;min-height:1.5em;overflow:hidden}
+.cur{background:var(--tfg);color:var(--tbg)}
+.dim,.tilde{color:var(--tdim)}.ps{color:#e8a860}.no{color:#5a4f45}.b{font-weight:600}.cr{color:#e5c07b}.cm{color:#7fc7c0}
+.pop{position:absolute;z-index:2;background:#1d1916;border:1px solid #6b5f53;overflow:hidden}
+.pop .r,.pop .q,.pop .sep,.pm .r{white-space:pre;overflow:hidden;text-overflow:ellipsis;height:1.5em}
+.pop .sep{background:linear-gradient(#4a4038,#4a4038) center/calc(100% - 2ch) 1px no-repeat}
+.pop .r{cursor:pointer}
+.pop .r.on{background:#3a312a}
+.pop .pt{color:#e8a860}
+.pm{position:absolute;z-index:2;background:#3a322b;color:var(--tfg);overflow:hidden}
+.pm .r{cursor:pointer;padding:0 1ch}
+.pm .r.on{background:#e8a860;color:#171412}
+.pm .r.on .dim,.pm .r.on .cm,.pm .r.on .cr{color:#171412}
+.sbar{display:flex;gap:1.5ch;align-items:center;font:14px/1 'Geist Mono',monospace;padding:0 8px;height:30px;background:#e8a860;color:#171412;overflow:hidden;white-space:nowrap}
+.sbar .clock{margin-left:auto}
+.pad{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
+.pad button{font:500 15px Geist,sans-serif;min-height:44px;min-width:44px;padding:0 16px;border-radius:8px;border:1px solid var(--rule);background:var(--panel);color:var(--ink);cursor:pointer}
+.pad button.go{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+.pad button:disabled{opacity:.4;cursor:default}
+button:focus-visible{outline:2px solid var(--amber);outline-offset:2px}
+.hint{font-size:14px;color:var(--mute);margin:10px 0 0}
+.log{margin-top:14px;border-top:1px solid var(--rule);padding-top:12px}
+.log ol{list-style:none;margin:0;padding:0}
+.log li{display:grid;grid-template-columns:4.6em 1fr;gap:10px;padding:0 0 8px;font-size:15px}
+.log li .at{font:500 14px 'Geist Mono',monospace;color:var(--mute);text-align:right;font-variant-numeric:tabular-nums;padding-top:1px}
+.log li.off{color:var(--bad)}
+.log li.empty{display:block;color:var(--mute);font-size:15px}
+.file{background:var(--panel);border:1px solid var(--rule);border-radius:10px;overflow:hidden}
+.fh{display:flex;flex-wrap:wrap;justify-content:space-between;gap:4px 10px;padding:9px 12px;border-bottom:1px solid var(--rule);font:13px/1.4 'Geist Mono',monospace;color:var(--mute)}
+.fh b{font-weight:500;color:var(--amberink)}
+.file pre{margin:0;padding:12px;font:13px/1.5 'Geist Mono',monospace;overflow-x:auto;background:var(--tbg);color:var(--tfg)}
+.file pre .sb{color:var(--tdim)}.file pre .nl{color:#e8a860}
+.fbody{padding:12px}
+.fbody h3{font-size:15px;margin-bottom:6px}
+.fbody h3 small{font-weight:400;color:var(--mute)}
+.fbody table{font:13px/1.4 'Geist Mono',monospace;margin-bottom:10px}
+.fbody td{padding:4px 8px 4px 0}
+.fbody td:first-child{font-weight:500;white-space:nowrap}
+.fbody td:last-child{color:var(--mute)}
+.fbody p{font-size:14px;color:var(--mute);margin:0 0 6px}
+.scroll{overflow-x:auto}
+table{border-collapse:collapse;width:100%;font-size:15px}
+th,td{text-align:left;vertical-align:top;padding:9px 10px;border-bottom:1px solid var(--rule)}
+th{font-weight:600;border-bottom:1.5px solid var(--ink)}
+td:first-child{font-weight:600}
+td.new{background:var(--amberbg)}
+td.num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+th small,td small{display:block;font-weight:400;color:var(--mute);font-size:13px}
+figure{margin:0 0 20px}
+.dia{display:block;width:100%;min-width:760px;height:auto;color:var(--ink);font-family:Geist,system-ui,sans-serif}
+.dia text{font-size:14px}
+.dia .m{font-family:'Geist Mono',monospace}
+.dia .d{fill:var(--mute);font-size:13px}
+figcaption{font-size:15px;color:var(--mute);max-width:80ch;margin-top:8px}
+.two{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:28px}
+ol.dec{padding-left:22px;margin:0}ol.dec li{margin-bottom:14px}ol.dec .rec{display:block}ol.dec .alt{display:block;color:var(--mute)}
+ul.lim{padding-left:20px;margin:0}ul.lim li{margin-bottom:8px}
+.foot{border-top:1px solid var(--rule);color:var(--mute);font-size:14px}
+@media(max-width:900px){.stage,.two{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:600px){.scr{font-size:12.5px}table{font-size:13px}th,td{padding:6px 4px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:7.5em}.stack td::before{content:attr(data-l);float:inline-start;width:7em;margin-inline-start:-7.5em;color:var(--mute);font-weight:400}}
+</style><script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.firstChild?.textContent||''}}).observe(document,{childList:true,subtree:true})</script></head>
+<body>
+<header class="band top"><div class="wrap">
+<span class="tag">Mock-up, 2026-12-07, first draft; approved as recommended, then built</span>
+<h1>A script can print the menu, not just the text</h1>
+<p class="lede"><strong>A menu is a program whose output is choices rather than text.</strong> Type <code>;;ssh</code> and press Alt-/: ac runs <code>ssh.menu</code>, which reads <code>~/.ssh/config</code> and prints its hosts, and the popup offers them. Pick one, and its name is typed. A rule can name the same file, so <code>ssh g</code> then Alt-/ offers the hosts too, with no <code>;;</code>. Try four scripts below. The hosts are a sample; the branches, pull requests and lists are this repository's and this store's, as the scripts printed them today.</p>
+</div></header>
+
+<section class="band"><div class="wrap">
+<div class="ctl"><span>The menu</span>
+<div class="seg" role="radiogroup" aria-label="The menu">
+<label><input type="radio" name="menu" value="ssh" checked><span>ssh hosts</span></label>
+<label><input type="radio" name="menu" value="branch"><span>git branches</span></label>
+<label><input type="radio" name="menu" value="lists"><span>ac lists</span></label>
+<label><input type="radio" name="menu" value="pr"><span>pull requests</span></label>
+</div>
+<span>In</span>
+<div class="seg" role="radiogroup" aria-label="Where">
+<label><input type="radio" name="where" value="tmux" checked><span>bash, in tmux</span></label>
+<label><input type="radio" name="where" value="vim"><span>Vim</span></label>
+</div></div>
+<div class="ctl"><span>You type</span>
+<div class="seg" role="radiogroup" aria-label="You type">
+<label><input type="radio" name="scen" value="all" checked><span id="l-all"></span></label>
+<label><input type="radio" name="scen" value="narrow"><span id="l-narrow"></span></label>
+<label><input type="radio" name="scen" value="rule"><span id="l-rule"></span></label>
+<label><input type="radio" name="scen" value="two"><span id="l-two"></span></label>
+<label><input type="radio" name="scen" value="today"><span id="l-today"></span></label>
+</div></div>
+<div class="stage">
+<div>
+<div class="term"><div class="title"><i></i><i></i><i></i><span id="ttl">tmux: main</span></div>
+<div class="scr" id="scr"></div>
+<div class="sbar" id="sbar"></div></div>
+<div class="pad"><button class="go" id="b-go">Press Alt-/</button><button id="b-up" aria-label="Up" disabled>↑</button><button id="b-dn" aria-label="Down" disabled>↓</button><button id="b-ok" disabled>Enter</button><button id="b-esc" disabled>Esc</button><button id="b-reset">Reset</button></div>
+<p class="hint" id="hint"></p>
+<div class="log" aria-live="polite"><ol id="log"></ol></div>
+</div>
+<aside class="file">
+<div class="fh"><span id="fpath"></span><b id="fkind">menu</b></div>
+<pre id="fsrc"></pre>
+<div class="fbody"><h3>It prints <small id="fms"></small></h3>
+<table><tbody id="fout"></tbody></table>
+<p id="fhow"></p></div>
+</aside>
+</div>
+</div></section>
+
+<section class="band"><div class="wrap">
+<h2>A menu is a program with one more step: you pick</h2>
+<p>ac has text entries and programs today. A menu takes the program's path and adds the pick: what it prints becomes choices, and the name you pick is what gets typed. Everything else a program has, a menu keeps.</p>
+<figure>
+<div class="scroll"><svg class="dia" viewBox="0 0 1180 290" role="img" aria-label="Both ways in, the ;; trigger and a rule, reach ac complete, which finds the entry. Text is typed. A program runs and its text is typed. A menu runs, prints choices, you pick one, and its name is typed.">
+<defs><marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="currentColor"/></marker>
+<marker id="aa" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#e8a860"/></marker></defs>
+<text x="105" y="40" text-anchor="middle" class="d">you type, then Alt-/</text>
+<g fill="none" stroke="currentColor" stroke-width="1.3">
+<rect x="10" y="60" width="190" height="56" rx="8"/><rect x="10" y="176" width="190" height="56" rx="8"/>
+<rect x="250" y="113" width="170" height="74" rx="8"/>
+<path d="M200 88H226V138H248" marker-end="url(#ar)"/><path d="M200 204H226V162H248" marker-end="url(#ar)"/>
+<path d="M420 150H448V40H1018" marker-end="url(#ar)"/><path d="M448 150H538" marker-end="url(#ar)"/>
+<rect x="1020" y="18" width="140" height="44" rx="6"/>
+<rect x="540" y="128" width="140" height="44" rx="6"/><rect x="700" y="128" width="140" height="44" rx="6"/><rect x="1020" y="128" width="140" height="44" rx="6"/>
+<path d="M680 150H698" marker-end="url(#ar)"/><path d="M840 150H1018" marker-end="url(#ar)"/>
+</g>
+<g fill="none" stroke="#e8a860" stroke-width="2">
+<path d="M448 150V260H538" marker-end="url(#aa)"/>
+<rect x="540" y="238" width="140" height="44" rx="6"/><rect x="700" y="238" width="140" height="44" rx="6"/><rect x="860" y="238" width="140" height="44" rx="6" style="fill:var(--amberbg)"/><rect x="1020" y="238" width="140" height="44" rx="6"/>
+<path d="M680 260H698" marker-end="url(#aa)"/><path d="M840 260H858" marker-end="url(#aa)"/><path d="M1000 260H1018" marker-end="url(#aa)"/>
+</g>
+<g fill="currentColor" text-anchor="middle">
+<text x="105" y="86" class="m">;;ssh</text><text x="105" y="106" class="d">the ;; trigger</text>
+<text x="105" y="202" class="m">ssh g</text><text x="105" y="222" class="d">a rule names ssh.menu</text>
+<text x="335" y="146">ac complete</text><text x="335" y="167" class="d">finds the entry</text>
+<text x="1090" y="45">its text is typed</text>
+<text x="610" y="155">ac run</text><text x="770" y="155">prints text</text><text x="1090" y="155">the text is typed</text>
+<text x="610" y="265">runs ssh.menu</text><text x="770" y="265">prints choices</text><text x="930" y="265" font-weight="600">you pick one</text><text x="1090" y="265">its name is typed</text>
+</g>
+<g text-anchor="start"><text x="458" y="32" class="d">text</text><text x="458" y="142" class="d">program ▶</text><text x="458" y="252" style="fill:var(--amberink)" font-weight="600">menu ≡</text></g>
+</svg></div>
+<figcaption>A program and a menu run the same way. The one new step is the pick, shaded. Both ways in, the <code>;;</code> trigger and a rule that names the entry, reach the same file.</figcaption>
+</figure>
+<div class="scroll"><table class="stack"><thead><tr><th>Part</th><th>For a menu</th><th>As for a program?</th></tr></thead><tbody>
+<tr><td>The file</td><td><code>lists/text-snippets/ssh.menu</code>, executable. <code>ac edit --menu text-snippets ssh</code> writes it in $EDITOR and sets the run bit.</td><td class="new">New: the <code>.menu</code> name</td></tr>
+<tr><td>The first line</td><td><code>#!</code> picks what runs it: sh, Python, a uv script. With none, bash runs it.</td><td>The same</td></tr>
+<tr><td>Its note</td><td>The first line after <code>#!</code>, less a leading <code>#</code>: <code>hosts in ~/.ssh/config</code></td><td>The same</td></tr>
+<tr><td>What it prints</td><td>One choice a line: name, Tab, colour, Tab, note, as a line of a <code>.tsv</code> list. Only the name is needed; a colour such as <code>#e8a860</code> becomes a chip.</td><td class="new">New</td></tr>
+<tr><td>What is typed</td><td>The name of the choice you pick, in place of <code>;;ssh</code>, or of the word after a rule</td><td class="new">New</td></tr>
+<tr><td>Where it runs</td><td>In the pane's folder, so <code>git</code> sees the repository there; with <code>AC_LINE</code> and <code>AC_APP</code>; stdin is empty</td><td>The same</td></tr>
+<tr><td>Time</td><td>No limit. After 1 s the counting note opens, and Esc stops it.</td><td>The same, without <code>b</code>: a menu is wanted now</td></tr>
+<tr><td>When it fails</td><td><code>ac: ssh failed (exit 2): awk: cannot open …</code>, its last line of stderr. With no lines: <code>ac: ssh offered no choices</code></td><td class="new">New: the empty case</td></tr>
+<tr><td>Trying it</td><td><code>ac run text-snippets ssh</code> prints the choices; <code>ac complete ';;ssh'</code> shows what Alt-/ would offer</td><td>The same commands</td></tr>
+</tbody></table></div>
+</div></section>
+
+<section class="band"><div class="wrap two">
+<div>
+<h2>Five choices, each with a recommendation</h2>
+<ol class="dec">
+<li><strong>How a file says it prints choices.</strong><span class="rec">Recommended: its name ends in <code>.menu</code>. <code>ac edit --menu</code> names it so, <code>ac ls</code> shows its kind as <code>menu</code>, and the popup marks it ≡. The file says what it is, as the run bit does for a program.</span><span class="alt">Or: a <code>#&nbsp;ac: menu</code> line inside it, invisible in a folder listing. Or: a list of its own, <code>lists/hosts.menu</code> beside <code>themes.tsv</code>, reached only by rules, so no <code>;;ssh</code>.</span></li>
+<li><strong>What <code>;;ssh:bu</code> means.</strong><span class="rec">Recommended: <code>bu</code> narrows the choices to names that start with it, as a typed word narrows a list. If one is left, it is typed at once, with no menu.</span><span class="alt">Or: <code>bu</code> is passed as <code>$1</code>, and the script narrows, or does anything else with it. That is more power, but every script has to handle it.</span></li>
+<li><strong>How a rule reaches a menu.</strong><span class="rec">Recommended: a rule may name an entry: <code>ac rule add text-snippets/ssh '(^|[[:space:]])ssh[[:space:]]+'</code>. One file then serves <code>;;ssh</code> anywhere and <code>ssh g</code> after the command.</span><span class="alt">Or: menus only through <code>;;</code>, which leaves <code>ac ls&nbsp;</code> and <code>git switch&nbsp;</code> without completion.</span></li>
+<li><strong>When it runs.</strong><span class="rec">Recommended: at every Alt-/, fresh, with no cache. The four scripts here took 3 to 36 ms, and <code>gh</code> took 0.53 s over the network. A slower one gets the counting note.</span><span class="alt">Or: keep each menu's choices for some seconds. That is faster for slow sources, but a new branch or host could be missing.</span></li>
+<li><strong>Picking a menu from the <code>;;</code> list.</strong><span class="rec">Recommended: its choices open in the same place. <code>;;s</code>, pick <code>ssh</code> ≡, and the hosts appear.</span><span class="alt">Or: picking it types <code>;;ssh</code>, and a second Alt-/ opens the hosts.</span></li>
+</ol>
+<h2 style="margin-top:24px">In Vim and in ac.bash</h2>
+<p>Both ask <code>ac complete</code>, so they get the same choices. In Vim the menu is Vim's own, with the kind <code>menu</code> beside a menu entry, and picking one opens its choices with a second <code>complete()</code>. In <code>ac.bash</code> the choices come up as they do for a list today. Both show the counting note for a slow script.</p>
+</div>
+<div>
+<h2>Checked here today, to ground the design</h2>
+<div class="scroll"><table><thead><tr><th>Script, run as a file</th><th>Printed</th><th>Median of 5</th></tr></thead><tbody>
+<tr><td><code>ssh.menu</code>: awk over a sample config</td><td class="num">6 hosts</td><td class="num">6 ms</td></tr>
+<tr><td>…the same, through <code>ac run</code></td><td class="num">6 hosts</td><td class="num">19 ms</td></tr>
+<tr><td><code>branch.menu</code>: <code>git for-each-ref</code></td><td class="num">9 branches</td><td class="num">3 ms</td></tr>
+<tr><td><code>lists.menu</code>: <code>ac ls</code> and awk</td><td class="num">4 lists</td><td class="num">36 ms</td></tr>
+<tr><td><code>sessions.menu</code>: <code>tmux list-sessions</code></td><td class="num">8 sessions</td><td class="num">3 ms</td></tr>
+<tr><td><code>pr.menu</code>: <code>gh pr list</code>, network</td><td class="num">5 pulls</td><td class="num">531 ms</td></tr>
+</tbody></table></div>
+<ul class="lim" style="margin-top:14px">
+<li><strong>Today the same file is a program.</strong> Added with <code>ac add --run</code>, <code>ssh</code> printed 6 lines, and Alt-/ would paste all 6, notes included: a program's output is the text. That is what this changes.</li>
+<li>On the sample config, the awk script skipped <code>Host *</code>, the pattern <code>dev-?</code> and the <code>Match</code> block. <code>scratch</code> has no <code>HostName</code>, so it has no note.</li>
+<li>The hosts shown are that sample. The session names are left out, as they are the owner's.</li>
+</ul>
+<h2 style="margin-top:24px">What the build would change</h2>
+<ul class="lim">
+<li><code>bin/ac</code>: a third kind of entry, <code>menu</code>. <code>ac complete</code> runs a menu when <code>;;NAME</code> names it, or a rule does, and offers its lines narrowed by the word or <code>:ARG</code>. Also: <code>ac edit --menu</code>, <code>ac add --menu</code>, the kind in <code>ac ls</code>, and rules that name <code>LIST/NAME</code>.</li>
+<li><code>bin/ac-popup</code>: the ≡ mark; a picked menu opens its choices in the same popup; the counting note while it runs.</li>
+<li><code>autoload/ac.vim</code>, <code>shell/ac.bash</code>: the same choices, and a second menu after a menu is picked.</li>
+<li>An example, <code>lists.menu</code>, which works in any store; tests for each step above; the README.</li>
+</ul>
+<h2 style="margin-top:24px">Later, not in this build</h2>
+<ul class="lim">
+<li>Running the script again as you type, for sources too large to print whole, such as every file in a tree.</li>
+<li>Picking several choices at once.</li>
+<li>Following <code>Include</code> lines in <code>~/.ssh/config</code>; the sample script reads one file.</li>
+</ul>
+</div>
+</div></section>
+
+<footer class="band foot"><div class="wrap">
+<p>A mock-up for <a href="https://github.com/carbonscott/ac">carbonscott/ac</a>, approved and then built; <a href="https://carbonscott.github.io/ac/proofs/">the proofs</a> show the build working. In the build, a menu also opens when it is the only match (<code>;;ss</code>), and Vim, Neovim and <code>ac.bash</code> count a slow one too. It follows <a href="https://carbonscott.github.io/ac/mockups/computed-snippets/">computed snippets</a>, where a program's output became the text, and <a href="https://carbonscott.github.io/ac/mockups/slow-note/">the slow-program note</a>, which a slow menu would reuse. Times were measured on one VM on 2026-12-07.</p>
+</div></footer>
+
+<script type="text/plain" id="src-ssh">#!/bin/sh
+# hosts in ~/.ssh/config
+awk '
+  function flush(note,  i) { for (i = 1; i <= n; i++) print h[i] "\t\t" note; n = 0 }
+  tolower($1) == "host"     { flush(""); for (i = 2; i <= NF; i++) if ($i !~ /[*?!]/) h[++n] = $i }
+  tolower($1) == "match"    { flush("") }
+  tolower($1) == "hostname" { flush($2) }
+  END                       { flush("") }
+' ~/.ssh/config</script>
+<script type="text/plain" id="src-branch">#!/bin/sh
+# branches here, newest first
+git for-each-ref --sort=-committerdate \
+  --format='%(refname:short)%09%09%(committerdate:relative)' refs/heads</script>
+<script type="text/plain" id="src-lists">#!/bin/sh
+# the lists in this store
+ac ls | awk 'NR > 1 { sub(/\/$/, "", $1); print $1 "\t\t" $2 " entries" }'</script>
+<script type="text/plain" id="src-pr">#!/bin/sh
+# pull requests of the repository here
+gh pr list --state all --limit 20 --json number,title \
+  --jq '.[] | "\(.number)\t\t\(.title)"'</script>
+
+<script>
+{
+const $=id=>document.getElementById(id);
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const p2=n=>String(n).padStart(2,'0');
+// text-snippets as it is in this store today: name, kind, note
+const TS=[['bash-script','text','#!/usr/bin/env bash'],['date-stamp','text',"date '+%Y-%m-%d %H:%M:%S %Z'"],['lorem','text','Lorem ipsum dolor sit amet, consectetur adipiscing elit'],['mockup','text','Before you build anything, make an HTML mockup as a Claude artifact'],['now','run','the date and time, now'],['proof','text','Build it and open a PR that proves it works end to end'],['stats','run','summary statistics of numbers: ;;stats:3,1,2']];
+const M={
+  ssh:{cmd:'ssh ',dir:'~/work',ms:6,narrow:'bu',word:'g',two:'s',note:'hosts in ~/.ssh/config',
+    rule:"'(^|[[:space:]])ssh[[:space:]]+'",
+    ch:[['build','build.example.org'],['gpu-a','gpu.lab.example.org'],['gpu-b','gpu.lab.example.org'],['bastion','203.0.113.7'],['scratch',''],['lab','lab.example.org']]},
+  branch:{cmd:'git switch ',dir:'~/codes/ac',ms:3,narrow:'slow',word:'proof',two:'b',note:'branches here, newest first',
+    rule:"'(^|[[:space:]])git[[:space:]]+(switch|checkout)[[:space:]]+'",
+    ch:[['main','4 hours ago'],['proof-assets/slow-note','4 hours ago'],['slow-note','4 hours ago'],['proof-assets/computed-snippets','6 hours ago'],['computed-snippets','6 hours ago'],['proof-audit-takes','23 hours ago'],['proof-build-percent','23 hours ago'],['proof-assets/text-snippets','23 hours ago'],['text-snippets','23 hours ago']]},
+  lists:{cmd:'ac ls ',dir:'~',ms:36,narrow:'th',word:'t',two:'l',note:'the lists in this store',
+    rule:"'(^|[[:space:]])ac[[:space:]]+(ls|show|edit|add|rm|run)[[:space:]]+'",
+    ch:[['ac-lists','4 entries'],['bg','2 entries'],['text-snippets','8 entries'],['themes','44 entries']]},
+  pr:{cmd:'gh pr view ',dir:'~/codes/ac',ms:531,narrow:'4',word:'',two:'p',note:'pull requests of the repository here',
+    rule:"'(^|[[:space:]])gh[[:space:]]+pr[[:space:]]+(view|checkout|diff)[[:space:]]+'",
+    ch:[['5','Slow programs say so while they run: no default limit, Esc stops, b runs in the background'],['4','Computed snippets: programs whose output is the text; bash in tmux takes the key'],['3','proof: list the two discarded takes in the text-snippets audit trail'],['2',"proof: a single % in the checks table; test: wait for the CLI's prompt"],['1','Text snippets: whole texts of many lines, through the same key and lists']]}
+};
+let menu='ssh',where='tmux',scen='all';
+let hist={tmux:[],vim:['# today','']},line='',extra=[],pop=null,busy=false,t0=0,entries=[],chw=9;
+const val=n=>document.querySelector(`input[name=${n}]:checked`).value;
+const word=(s=scen)=>{const m=M[menu];return s==='narrow'?`;;${menu}:${m.narrow}`:s==='rule'?m.word:s==='two'?`;;${m.two}`:`;;${menu}`};
+const ms=x=>x<1000?`${x} ms`:`${(x/1000).toFixed(2)} s`;
+const el=()=>(performance.now()-t0)/1000;
+function log(t,h,cls){entries.push({t,h,cls});logDraw()}
+function logDraw(){$('log').innerHTML=entries.length?entries.map(e=>`<li class="${e.cls||''}"><span class="at">${e.t.toFixed(2)} s</span><span>${e.h}</span></li>`).join(''):'<li class="empty">Press Alt-/ to complete the word at the cursor.</li>'}
+const fz=(q,s)=>{q=q.toLowerCase();s=s.toLowerCase();let i=0;for(const c of s){if(i<q.length&&c===q[i])i++}return i===q.length};
+// as fzf does: names that start with the query first, then those holding it, then the rest that match
+const score=(q,s)=>!q||s.startsWith(q)?0:s.includes(q)?1:2;
+const shown=()=>pop?(where==='tmux'?pop.rows.filter(r=>fz(pop.query,r.name)).map((r,i)=>[score(pop.query.toLowerCase(),r.name.toLowerCase()),i,r]).sort((a,b)=>a[0]-b[0]||a[1]-b[1]).map(x=>x[2]):pop.rows):[];
+const chip=r=>r.kind==='run'?'<span class="cr">▶</span> ':r.kind==='menu'?'<span class="cm">≡</span> ':'  ';
+function put(name,w){line=line.slice(0,line.length-w.length)+name}
+
+function labels(){
+  const m=M[menu];
+  $('l-all').innerHTML=`<code>${esc(word('all'))}</code> every choice`;
+  $('l-narrow').innerHTML=`<code>${esc(word('narrow'))}</code> narrowed`;
+  $('l-rule').innerHTML=`<code>${esc(m.cmd+m.word)}</code> after a rule`;
+  $('l-two').innerHTML=`<code>${esc(word('two'))}</code> from the ;; menu`;
+  $('l-today').innerHTML=`<code>${esc(word('today'))}</code> in today's ac`;
+}
+function filePanel(){
+  const m=M[menu],src=$('src-'+menu).textContent.split('\n');
+  $('fpath').textContent=`~/.config/ac/lists/text-snippets/${menu}.${scen==='today'?'sh':'menu'}`;
+  $('fkind').textContent=scen==='today'?'run: a program, today':'menu';
+  $('fsrc').innerHTML=src.map((l,i)=>i===0?`<span class="sb">${esc(l)}</span>`:i===1?`<span class="nl">${esc(l)}</span>`:esc(l)).join('\n');
+  $('fms').textContent=`${m.ch.length} lines, in ${ms(m.ms)} here`;
+  $('fout').innerHTML=m.ch.slice(0,4).map(c=>`<tr><td>${esc(c[0])}</td><td>${esc(c[1])}</td></tr>`).join('')+(m.ch.length>4?`<tr><td colspan="2" style="font-weight:400;color:var(--mute)">and ${m.ch.length-4} more</td></tr>`:'');
+  $('fhow').innerHTML=scen==='rule'?`The rule: <code>ac rule add text-snippets/${menu} ${esc(m.rule)}</code>`
+    :scen==='today'?`Today the run bit makes it a program, so its whole output is the text.`
+    :`Written with <code>ac edit --menu text-snippets ${menu}</code>. Its second line, in amber, is the note in the menu.`;
+}
+function draw(){
+  const m=M[menu],rows=[],vis=shown();
+  let popHtml='',row=0,col=0;
+  const cols=Math.max(20,Math.floor(($('scr').clientWidth-28)/chw));
+  if(where==='vim'){
+    hist.vim.forEach((t,i)=>rows.push(`<span class="no">${String(i+1).padStart(3)} </span>${esc(t)}`));
+    row=rows.length;
+    rows.push(`<span class="no">${String(rows.length+1).padStart(3)} </span>${esc(line)}<span class="cur"> </span>`);
+    extra.forEach(t=>rows.push(`<span class="no">${String(rows.length+1).padStart(3)} </span>${esc(t)}`));
+    while(rows.length<10)rows.push('<span class="tilde">~</span>');
+    rows.push('<span class="b">notes.md [+]</span>');
+    rows.push('<span class="b">-- INSERT --</span>'+(pop?'<span class="dim">  menu: ↑ ↓ and Enter</span>':''));
+    col=4+line.length-(pop?pop.w.length:0);
+    if(pop){
+      const nw=Math.max(...pop.rows.map(r=>r.name.length)),kw=pop.level===1?6:0;
+      const body=vis.map((r,i)=>`<div class="r${i===pop.sel?' on':''}" data-i="${i}">${esc(r.name.padEnd(nw))}${kw?' '+(r.kind==='menu'?'<span class="cm">menu</span>':r.kind==='run'?'<span class="cr">run </span>':'    ')+' ':''}  <span class="dim">${esc(r.note)}</span></div>`).join('');
+      const w=Math.min(cols,nw+kw+4+Math.max(...pop.rows.map(r=>r.note.length))),x=Math.max(0,Math.min(col,cols-w));
+      popHtml=`<div class="pm" style="left:calc(14px + ${x}ch);top:calc(10px + ${row+1}*1.5em);width:${w}ch">${body}</div>`;
+    }
+  }else{
+    hist.tmux.slice(-4).forEach(h=>rows.push(h));
+    row=rows.length;
+    rows.push(`<span class="ps">$ </span>${esc(line)}${extra.length?'':'<span class="cur"> </span>'}`);
+    extra.forEach((t,i)=>rows.push(esc(t)+(i===extra.length-1?'<span class="cur"> </span>':'')));
+    col=2+line.length-(pop?pop.w.length:0);
+    if(pop){
+      const nw=Math.max(...pop.rows.map(r=>r.name.length)),nt=Math.max(...pop.rows.map(r=>r.note.length));
+      const w=Math.min(cols,nw+nt+8),x=Math.max(0,Math.min(col-2,cols-w)),h=Math.min(vis.length,7)+2;
+      const top=row+1+h<=12?row+1:Math.max(0,row-h);
+      const body=vis.slice(0,7).map((r,i)=>`<div class="r${i===pop.sel?' on':''}" data-i="${i}"><span class="pt">${i===pop.sel?'▌':' '}</span>${chip(r)}${esc(r.name.padEnd(nw))}  <span class="dim">${esc(r.note)}</span></div>`).join('')||'<div class="r dim">  no match</div>';
+      popHtml=`<div class="pop" style="left:calc(14px + ${x}ch);top:calc(10px + ${top}*1.5em);width:${w}ch"><div class="q"><span class="ps">&gt;</span> ${esc(pop.query)}<span class="cur"> </span></div><div class="sep"></div>${body}</div>`;
+    }
+  }
+  $('scr').innerHTML=rows.map(r=>`<div class="ln">${r}</div>`).join('')+popHtml;
+  const d=new Date();
+  $('sbar').innerHTML=`<span>[main]</span><span>0:${where==='vim'?'vim':'bash'}*</span><span class="clock">${p2(d.getHours())}:${p2(d.getMinutes())}</span>`;
+  $('ttl').textContent=`tmux: main · ${where==='vim'?'vim':'bash'} · ${m.dir}`;
+  $('b-go').disabled=!!pop||busy;
+  for(const b of ['b-up','b-dn','b-ok','b-esc'])$(b).disabled=!pop;
+  $('hint').textContent=where==='tmux'
+    ?'In the popup, type to narrow it, ↑ ↓ to move, Enter to pick, Esc to close; or use the buttons. A row can be clicked.'
+    :"In Vim the menu is Vim's own: ↑ ↓ (or Ctrl-N, Ctrl-P) and Enter, or Esc.";
+}
+function open(p){pop={sel:0,...p};draw()}
+function close(){pop=null;draw()}
+function runMenu(q,w,after){
+  const m=M[menu];busy=true;draw();
+  setTimeout(()=>{busy=false;
+    const c=m.ch.filter(x=>x[0].startsWith(q));
+    log(el(),`<code>${menu}.menu</code> ran in <code>${esc(m.dir)}</code> and printed ${m.ch.length} choices in ${ms(m.ms)}${m.ms<1000?', under 1 s, so no note':''}.${q?` ${c.length} start with <code>${esc(q)}</code>.`:''}`);
+    if(c.length===1){put(c[0][0],w);log(el(),`One left, so <code>${esc(c[0][0])}</code> was typed in place of <code>${esc(w)}</code>, with no menu.`);draw();return}
+    open({rows:c.map(x=>({name:x[0],note:x[1],kind:''})),query:where==='tmux'?q:'',w,level:2});
+  },m.ms);
+}
+function go(){
+  if(pop||busy)return;
+  const m=M[menu],w=word();
+  if(line!==m.cmd+w||extra.length){
+    if(where==='vim'){hist.vim.push(line,...extra)}else{hist.tmux.push(`<span class="ps">$ </span>${esc(line)}`,...extra.map(esc))}
+    line=m.cmd+w;extra=[];
+  }
+  entries=[];t0=performance.now();
+  if(scen==='today'){
+    busy=true;log(0,`<code>${esc(w)}</code> matches <code>${menu}</code>. Today an executable file is a program (▶), so <code>ac run</code> runs it.`);draw();
+    setTimeout(()=>{busy=false;const L=m.ch.map(c=>c[0]+(c[1]?'    '+c[1]:''));put(L[0],w);extra=L.slice(1);
+      log(el(),`It printed ${L.length} lines. A program's output is the text, so all ${L.length} were pasted, notes included. Not what you wanted.`,'off');draw()},m.ms);
+    return}
+  if(scen==='two'){
+    const rows=[...TS.map(t=>({name:t[0],kind:t[1],note:t[2]})),{name:menu,kind:'menu',note:m.note}].sort((a,b)=>a.name<b.name?-1:1).filter(r=>r.name.startsWith(m.two));
+    log(0,`<code>${esc(w)}</code> matches ${rows.length} entries of text-snippets. <code>${menu}</code> is a menu (≡); nothing has run yet.`);
+    open({rows,query:where==='tmux'?m.two:'',w,level:1});return}
+  if(scen==='rule')log(0,`No <code>;;</code> here. The rule naming <code>text-snippets/${menu}</code> matches the text before ${m.word?`<code>${esc(m.word)}</code>`:'the cursor'}, so ac runs that menu.`);
+  else log(0,`<code>${esc(w)}</code> matches <code>${menu}</code>, a menu (≡)${scen==='narrow'?`; <code>:${esc(m.narrow)}</code> narrows it`:''}.`);
+  runMenu(scen==='narrow'?m.narrow:scen==='rule'?m.word:'',w);
+}
+function pick(i){
+  const r=shown()[i];if(!r)return;const P=pop;close();
+  if(P.level===1){
+    if(r.kind==='menu'){log(el(),`Picked <code>${menu}</code>, a menu: ac runs it, and its choices open in the same place.`);runMenu('',P.w);return}
+    log(el(),r.kind==='run'?`Picked <code>${esc(r.name)}</code>, a program: it would run and its output be typed, as today. Nothing changed here.`:`Picked <code>${esc(r.name)}</code>, text: it would be typed, as today. Nothing changed here.`);draw();return}
+  put(r.name,P.w);log(el(),`Picked <code>${esc(r.name)}</code>: its name was typed in place of ${P.w?`<code>${esc(P.w)}</code>`:'nothing, at the cursor'}.`);draw();
+}
+function move(d){if(!pop)return;const n=Math.min(shown().length,where==='tmux'?7:99);if(!n)return;pop.sel=(pop.sel+d+n)%n;draw()}
+function escape(){if(!pop)return;close();log(el(),'Esc: the menu closed. Nothing typed; the word stays.')}
+function reset(){pop=null;busy=false;entries=[];extra=[];line=M[menu].cmd+word();labels();filePanel();draw();logDraw()}
+
+{const s=document.createElement('span');s.style.cssText="position:absolute;visibility:hidden;font:15px 'Geist Mono',ui-monospace,Menlo,monospace";s.textContent='0000000000';document.body.appendChild(s);
+ const measure=()=>{s.style.fontSize=getComputedStyle($('scr')).fontSize;chw=s.getBoundingClientRect().width/10||9;draw()};
+ const ro=new ResizeObserver(measure);ro.observe($('scr'));document.fonts?.ready?.then(measure)}
+$('b-go').onclick=go;$('b-up').onclick=()=>move(-1);$('b-dn').onclick=()=>move(1);$('b-ok').onclick=()=>pop&&pick(pop.sel);$('b-esc').onclick=escape;
+$('b-reset').onclick=()=>{hist={tmux:[],vim:['# today','']};reset()};
+$('scr').addEventListener('click',e=>{const r=e.target.closest('.r[data-i]');if(r&&pop)pick(+r.dataset.i)});
+for(const n of ['menu','where','scen'])for(const r of document.querySelectorAll(`input[name=${n}]`))r.onchange=()=>{menu=val('menu');where=val('where');scen=val('scen');reset()};
+document.addEventListener('keydown',e=>{
+  if(!pop)return;const k=e.key;
+  if(k==='ArrowDown'||(e.ctrlKey&&k==='n')){e.preventDefault();move(1)}
+  else if(k==='ArrowUp'||(e.ctrlKey&&k==='p')){e.preventDefault();move(-1)}
+  else if(k==='Enter'){e.preventDefault();pick(pop.sel)}
+  else if(k==='Escape'){e.preventDefault();escape()}
+  else if(where==='tmux'&&k==='Backspace'){e.preventDefault();pop.query=pop.query.slice(0,-1);pop.sel=0;draw()}
+  else if(where==='tmux'&&k.length===1&&!e.ctrlKey&&!e.metaKey&&!e.altKey){e.preventDefault();pop.query+=k;pop.sel=0;draw()}
+});
+reset();
+}
+</script>
+</body></html>

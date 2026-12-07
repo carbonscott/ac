@@ -21,6 +21,27 @@ printf 'printf "one\\ntwo\\nthree\\n"\n' | ac add --run text-snippets lines > /d
 printf 'echo "it broke" >&2; exit 3\n' | ac add --run text-snippets boom > /dev/null
 printf 'sleep 30\n' | ac add --run text-snippets slow > /dev/null
 printf 'sleep 3; echo napped\n' | ac add --run text-snippets nap > /dev/null
+# Menus: the hosts in ~/.ssh/config; one slow; one that never ends; one that
+# fails; one that prints the folder it runs in. And a rule that names one.
+mkdir -p "$HOME/.ssh"
+printf 'Host *\n    ServerAliveInterval 30\nHost build\n    HostName build.example.org\nHost gpu-a gpu-b\n    HostName gpu.lab.example.org\nHost dev-?\n    User me\nHost lab\n    HostName lab.example.org\n' > "$HOME/.ssh/config"
+cat <<'EOF' | ac add --menu text-snippets ssh > /dev/null
+#!/bin/sh
+# hosts in ~/.ssh/config
+awk '
+  function flush(note,  i) { for (i = 1; i <= n; i++) print h[i] "\t\t" note; n = 0 }
+  tolower($1) == "host"     { flush(""); for (i = 2; i <= NF; i++) if ($i !~ /[*?!]/) h[++n] = $i }
+  tolower($1) == "match"    { flush("") }
+  tolower($1) == "hostname" { flush($2) }
+  END                       { flush("") }
+' ~/.ssh/config
+EOF
+printf '#!/bin/sh\n# slow, then two choices\nsleep 3; printf "alpha\\t\\tthe first\\nbeta\\n"\n' | ac add --menu text-snippets drowsy > /dev/null
+printf '#!/bin/sh\n# never ends\nsleep 30\n' | ac add --menu text-snippets hang > /dev/null
+printf '#!/bin/sh\necho "no hosts file" >&2; exit 2\n' | ac add --menu text-snippets broken > /dev/null
+printf '#!/bin/sh\nprintf "%%s\\n" "${PWD##*/}"\n' | ac add --menu text-snippets cwd > /dev/null
+printf '#!/bin/sh\n# its own order: the longer name first\nprintf "sync-all\\nsync\\n"\n' | ac add --menu text-snippets order > /dev/null
+ac rule add text-snippets/ssh '(^|[[:space:]])ssh[[:space:]]+' > /dev/null
 echo "# $(tmux -V), fzf $(fzf --version | cut -d' ' -f1), $(bash --version | head -1 | sed 's/ (.*//')"
 command -v nvim > /dev/null && echo "# $(nvim --version | head -1)"
 
@@ -107,8 +128,8 @@ expect=$(IN display -p -t "$right" '#{e|-:#{e|+:#{pane_left},#{cursor_x}},2}')
 key M-/; until_has screen "saffron-nightfall"
 col=$(screen | python3 -c 'import sys; print(next(l.index("┌") for l in sys.stdin if "┌" in l))')
 check "in a split, the popup starts under the word" "$expect" "$col"
-key Enter; until_gone "┌"; until_line "$right" "mytool> theme saffron-nightfall"; key Enter
-until_has pane "received: 'theme saffron-nightfall'" "$right" && ok "...and types into the right pane" || not_ok "...and types into the right pane" "$(pane "$right" | grep -v '^ *$' | tail -2)"
+key Enter; until_gone "┌"; until_line "$right" "mytool> theme sage"; key Enter
+until_has pane "received: 'theme sage'" "$right" && ok "...and types into the right pane, the list's first match" || not_ok "...and types into the right pane, the list's first match" "$(pane "$right" | grep -v '^ *$' | tail -2)"
 
 # --- bash, through tmux ------------------------------------------------------
 win sh "env PS1='$ ' bash --norc --noprofile"
@@ -217,6 +238,59 @@ until_has screen "runs when picked, in" && ok "...and its preview says it runs w
 key Enter; until_gone "┌"
 here=$(IN display -p -t t:tool '#{pane_current_path}')
 until_line t:tool "mytool> no PROJECT in ${here##*/}" && ok "picked from the menu, it runs in the pane's folder" || not_ok "picked from the menu, it runs in the pane's folder" "$(cur t:tool)"
+key C-u; key Enter
+
+# --- menus through the popup ------------------------------------------------
+until_line t:tool 'mytool>'
+typ 'ssh ;;ssh'; until_line t:tool 'mytool> ssh ;;ssh'
+key M-/
+until_has screen "gpu.lab.example.org" && ok "menu: ;;ssh runs it, and the popup offers its choices with their notes" || not_ok "menu: ;;ssh runs it, and the popup offers its choices with their notes" "$(screen | grep -v '^ *$' | tail -8)"
+screen | grep -qE 'dev-\?|Host \*' && not_ok "...the hosts, not the patterns" || ok "...the hosts, not the patterns"
+typ 'gb'; until_has screen "> gb"; key Enter; until_gone "┌"
+until_line t:tool 'mytool> ssh gpu-b' && ok "...the pick replaces ;;ssh" || not_ok "...the pick replaces ;;ssh" "$(cur t:tool)"
+key Enter
+until_has pane "received: 'ssh gpu-b'" t:tool && ok "...and the CLI reads it" || not_ok "...and the CLI reads it" "$(pane t:tool | grep -v '^ *$' | tail -2)"
+until_line t:tool 'mytool>'
+typ 'ssh ;;ssh:bu'; until_line t:tool 'mytool> ssh ;;ssh:bu'
+key M-/
+until_line t:tool 'mytool> ssh build' && ok "menu: ;;ssh:bu narrows it to one, typed at once" || not_ok "menu: ;;ssh:bu narrows it to one, typed at once" "$(cur t:tool)"
+screen | grep -qF "┌" && not_ok "...with no popup" || ok "...with no popup"
+key C-u; typ 'ssh g'; until_line t:tool 'mytool> ssh g'
+key M-/
+until_has screen "> g" && ok "menu: after a rule that names it, the popup opens with the word as the query" || not_ok "menu: after a rule that names it, the popup opens with the word as the query" "$(screen | grep -v '^ *$' | tail -6)"
+check "...and only the choices that start with it" "gpu-a gpu-b" "$(screen | grep -oE 'gpu-[ab] ' | tr -d ' ' | paste -sd' ' -)"
+key Enter; until_gone "┌"
+until_line t:tool 'mytool> ssh gpu-a' && ok "...and the pick completes the word" || not_ok "...and the pick completes the word" "$(cur t:tool)"
+key C-u; typ ';;s'; until_line t:tool 'mytool> ;;s'
+key M-/; until_has screen "hosts in ~/.ssh/config"
+has "menu: in a list, a menu is marked ≡" "≡" "$(screen | grep ' ssh ')"
+typ 'sh'; until_has screen "> ssh"; key Enter
+until_has screen "build.example.org" && ok "...picked, it runs, and its choices open in its place" || not_ok "...picked, it runs, and its choices open in its place" "$(screen | grep -v '^ *$' | tail -8)"
+typ 'lab'; until_has screen "> lab"; key Enter; until_gone "┌"
+until_line t:tool 'mytool> lab' && ok "...and the choice replaces ;;s" || not_ok "...and the choice replaces ;;s" "$(cur t:tool)"
+key C-u; typ ';;order:sy'; until_line t:tool 'mytool> ;;order:sy'
+key M-/; until_has screen "> sy"; key Enter; until_gone "┌"
+until_line t:tool 'mytool> sync-all' && ok "menu: with a query, equal matches keep the menu's order, not shortest first" || not_ok "menu: with a query, equal matches keep the menu's order, not shortest first" "$(cur t:tool)"
+key C-u; typ ';;drowsy'; until_line t:tool 'mytool> ;;drowsy'
+key M-/; sleep 0.4
+screen | grep -qF "Esc stops it" && not_ok "menu: no note in the first second" || ok "menu: no note in the first second"
+until_has screen "drowsy · 1 s · Esc stops it" && ok "menu: a slow one gets the note after 1 s" || not_ok "menu: a slow one gets the note after 1 s" "$(screen | grep -v '^ *$' | tail -3)"
+screen | grep -qF "b background" && not_ok "...with no b: its choices are wanted now" || ok "...with no b: its choices are wanted now"
+until_has screen "the first" && ok "...then its choices" || not_ok "...then its choices" "$(screen | grep -v '^ *$' | tail -6)"
+key Enter; until_gone "┌"
+until_line t:tool 'mytool> alpha' && ok "...and the pick is typed" || not_ok "...and the pick is typed" "$(cur t:tool)"
+key C-u; typ ';;hang'; until_line t:tool 'mytool> ;;hang'
+key M-/; until_has screen "hang · 1 s"; key Escape
+until_has screen "ac: stopped hang; nothing typed" && ok "menu: Esc in the note stops one that never ends" || not_ok "menu: Esc in the note stops one that never ends" "$(screen | tail -2)"
+check "...the word stays" "mytool> ;;hang" "$(cur t:tool)"
+sleep 1.3; check "...with nothing left running" 0 "$(ps -eo args | grep -cx 'sleep 30')"
+key C-u; typ ';;broken'; until_line t:tool 'mytool> ;;broken'
+key M-/
+until_has screen "ac: broken failed (exit 2): no hosts file" && ok "menu: a failing one: tmux shows why" || not_ok "menu: a failing one: tmux shows why" "$(screen | grep -v '^ *$' | tail -2)"
+check "...and the typed text stays" "mytool> ;;broken" "$(cur t:tool)"
+key C-u; typ ';;cwd'; until_line t:tool 'mytool> ;;cwd'
+key M-/
+until_line t:tool "mytool> ${here##*/}" && ok "menu: it runs in the pane's folder" || not_ok "menu: it runs in the pane's folder" "$(cur t:tool)"
 key C-u; key Enter
 
 win where "env PS1='$ ' bash --norc --noprofile" "$T/proj"
@@ -336,6 +410,33 @@ editor_tests() { # name command
     sleep 1.3; check "$name: ...with nothing left running" 0 "$(ps -eo args | grep -cx 'sleep 30')"
     typ ' still in Insert mode'; key Escape; typ ':wq'; key Enter; sleep 0.5
     check "$name: ...the word stays, and Insert mode too" "a napped|b ;;slow still in Insert mode" "$(paste -sd'|' - < "$f")"
+
+    : > "$f"
+    win "$name-m" "$cmd -i NONE -n --cmd 'set rtp^=$ROOT' -c 'runtime plugin/ac.vim' '$f'"
+    until_has screen "~"
+    key i; typ 'ssh ;;ssh:bu'; until_has screen 'ssh ;;ssh:bu'
+    key M-/; until_has screen 'ssh build' && ok "$name: menu: one choice left is put in at once" || not_ok "$name: menu: one choice left is put in at once" "$(screen | head -3)"
+    key Enter; typ 'ssh ;;ssh'; until_has screen 'ssh ;;ssh'
+    key M-/
+    until_has screen "gpu.lab.example.org" && ok "$name: menu: ;;ssh opens Vim's menu with its choices" || not_ok "$name: menu: ;;ssh opens Vim's menu with its choices" "$(screen | head -8)"
+    key C-n; key C-y; until_has screen 'ssh gpu-a'
+    key Enter; typ ';;s'; until_has screen ';;s'
+    key M-/; until_has screen "hosts in"
+    has "$name: menu: in a list, a menu is marked menu" "menu" "$(screen | grep 'hosts in' | head -1)"
+    key C-n; key C-y
+    until_has screen "build.example.org" && ok "$name: ...picked, its choices open" || not_ok "$name: ...picked, its choices open" "$(screen | head -8)"
+    key C-y; sleep 0.3
+    key Enter; typ ';;drowsy'; until_has screen ';;drowsy'
+    key M-/
+    until_has screen "ac: drowsy · 1 s · Ctrl-C stops it" && ok "$name: menu: a slow one: the message line counts" || not_ok "$name: menu: a slow one: the message line counts" "$(screen | tail -2)"
+    until_has screen "the first" && ok "$name: ...then its choices" || not_ok "$name: ...then its choices" "$(screen | head -8)"
+    key C-y; sleep 0.3
+    key Enter; typ ';;hang'; until_has screen ';;hang'
+    key M-/; until_has screen "ac: hang · 1 s"; key C-c
+    until_has screen "ac: stopped hang; nothing typed" && ok "$name: menu: Ctrl-C stops one that never ends" || not_ok "$name: menu: Ctrl-C stops one that never ends" "$(screen | tail -2)"
+    sleep 1.3; check "$name: ...with nothing left running" 0 "$(ps -eo args | grep -cx 'sleep 30')"
+    key Escape; typ ':wq'; key Enter; sleep 0.5
+    check "$name: the saved file: each pick in place of what was typed" "ssh build|ssh gpu-a|build|alpha|;;hang" "$(paste -sd'|' - < "$f")"
 }
 if command -v nvim > /dev/null; then
     editor_tests nvim "nvim -u NONE"
@@ -394,6 +495,31 @@ key C-u; typ 'echo ;;slow'; until_line t:plain '$ echo ;;slow'
 key M-/; until_has screen "slow · 1 s"; key C-c
 until_has screen "ac: stopped slow; nothing typed" && ok "ac.bash: Ctrl-C stops it" || not_ok "ac.bash: Ctrl-C stops it" "$(screen | grep -v '^ *$' | tail -3)"
 until_line t:plain '$ echo ;;slow' && ok "ac.bash: ...and bash keeps the line" || not_ok "ac.bash: ...and bash keeps the line" "$(cur t:plain)"
+sleep 1.3; check "ac.bash: ...with nothing left running" 0 "$(ps -eo args | grep -cx 'sleep 30')"
+key C-u; key C-l; until_line t:plain '$'
+typ 'echo ;;ssh:bu'; until_line t:plain '$ echo ;;ssh:bu'
+key M-/; until_line t:plain '$ echo build' && ok "ac.bash: menu: one choice left goes into the line at once" || not_ok "ac.bash: menu: one choice left goes into the line at once" "$(cur t:plain)"
+key C-u; typ 'echo ;;ssh'; until_line t:plain '$ echo ;;ssh'
+key M-/
+until_has screen "gpu.lab.example.org" && ok "ac.bash: menu: fzf offers its choices" || not_ok "ac.bash: menu: fzf offers its choices" "$(screen | grep -v '^ *$' | tail -8)"
+typ 'lab'; key Enter; until_line t:plain '$ echo lab' && ok "ac.bash: ...the pick replaces ;;ssh" || not_ok "ac.bash: ...the pick replaces ;;ssh" "$(cur t:plain)"
+key C-u; typ 'echo ;;s'; until_line t:plain '$ echo ;;s'
+key M-/; until_has screen "hosts in"
+typ 'sh'; key Enter
+until_has screen "build.example.org" && ok "ac.bash: menu: picked from the list, its choices open" || not_ok "ac.bash: menu: picked from the list, its choices open" "$(screen | grep -v '^ *$' | tail -8)"
+typ 'gpu-b'; key Enter; until_line t:plain '$ echo gpu-b' && ok "ac.bash: ...and the choice replaces ;;s" || not_ok "ac.bash: ...and the choice replaces ;;s" "$(cur t:plain)"
+key C-u; typ 'echo ;;order:sy'; until_line t:plain '$ echo ;;order:sy'
+key M-/; until_has screen "sync-all"; key Enter
+until_line t:plain '$ echo sync-all' && ok "ac.bash: menu: equal matches keep the menu's order" || not_ok "ac.bash: menu: equal matches keep the menu's order" "$(cur t:plain)"
+key C-u; typ 'echo ;;drowsy'; until_line t:plain '$ echo ;;drowsy'
+key M-/
+until_has screen "drowsy · 1 s · Ctrl-C stops it" && ok "ac.bash: menu: a slow one: the line, then a count" || not_ok "ac.bash: menu: a slow one: the line, then a count" "$(screen | grep -v '^ *$' | tail -3)"
+until_has screen "the first"; key Enter
+until_line t:plain '$ echo alpha' && ok "ac.bash: ...then its choices" || not_ok "ac.bash: ...then its choices" "$(cur t:plain)"
+key C-u; typ 'echo ;;hang'; until_line t:plain '$ echo ;;hang'
+key M-/; until_has screen "hang · 1 s"; key C-c
+until_has screen "ac: stopped hang; nothing typed" && ok "ac.bash: menu: Ctrl-C stops one that never ends" || not_ok "ac.bash: menu: Ctrl-C stops one that never ends" "$(screen | grep -v '^ *$' | tail -3)"
+until_line t:plain '$ echo ;;hang' && ok "ac.bash: ...and bash keeps the line" || not_ok "ac.bash: ...and bash keeps the line" "$(cur t:plain)"
 sleep 1.3; check "ac.bash: ...with nothing left running" 0 "$(ps -eo args | grep -cx 'sleep 30')"
 key C-u
 IN run-shell "$ROOT/ac.tmux"
