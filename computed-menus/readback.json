@@ -1,0 +1,340 @@
+[
+ {
+  "what": "hosts in the sample config (parsed here)",
+  "tool": "~/.ssh/config",
+  "expected": [
+   "build",
+   "gpu-a",
+   "gpu-b",
+   "bastion",
+   "scratch",
+   "lab"
+  ],
+  "measured": [
+   "build",
+   "gpu-a",
+   "gpu-b",
+   "bastion",
+   "scratch",
+   "lab"
+  ],
+  "ok": true
+ },
+ {
+  "what": "popup for ;;ssh: the hosts, in order",
+  "tool": "snapshot tool-ssh",
+  "expected": [
+   "build",
+   "gpu-a",
+   "gpu-b",
+   "bastion",
+   "scratch",
+   "lab"
+  ],
+  "measured": [
+   "build",
+   "gpu-a",
+   "gpu-b",
+   "bastion",
+   "scratch",
+   "lab"
+  ],
+  "ok": true
+ },
+ {
+  "what": "...each with its HostName as the note",
+  "tool": "snapshot tool-ssh",
+  "expected": [
+   "build.example.org",
+   "gpu.lab.example.org",
+   "gpu.lab.example.org",
+   "203.0.113.7",
+   "",
+   "lab.example.org"
+  ],
+  "measured": [
+   "build.example.org",
+   "gpu.lab.example.org",
+   "gpu.lab.example.org",
+   "203.0.113.7",
+   "",
+   "lab.example.org"
+  ],
+  "ok": true
+ },
+ {
+  "what": "...and no pattern or Match line",
+  "tool": "snapshot tool-ssh",
+  "expected": false,
+  "measured": false,
+  "ok": true
+ },
+ {
+  "what": "the CLI read, in order",
+  "tool": "~/mytool.log",
+  "expected": [
+   "connect: gpu-b",
+   "quick: build",
+   "jump: lab",
+   "env: staging",
+   "wait: ;;hang",
+   "hosts: ;;inventory"
+  ],
+  "measured": [
+   "connect: gpu-b",
+   "quick: build",
+   "jump: lab",
+   "env: staging",
+   "wait: ;;hang",
+   "hosts: ;;inventory"
+  ],
+  "ok": true
+ },
+ {
+  "what": "the ;; list marks entries by their files: .menu with the run bit ≡, other runnable ▶",
+  "tool": "snapshot tool-list; os.stat",
+  "expected": {
+   "bash-script": "",
+   "branch": "≡",
+   "date-stamp": "",
+   "deploys": "≡",
+   "hang": "≡",
+   "inventory": "≡",
+   "lists": "≡",
+   "lorem": "",
+   "now": "▶",
+   "ssh": "≡"
+  },
+  "measured": {
+   "bash-script": "",
+   "branch": "≡",
+   "date-stamp": "",
+   "deploys": "≡",
+   "hang": "≡",
+   "inventory": "≡",
+   "lists": "≡",
+   "lorem": "",
+   "now": "▶",
+   "ssh": "≡"
+  },
+  "ok": true
+ },
+ {
+  "what": "...picking ssh opened its hosts",
+  "tool": "snapshot tool-list-open",
+  "expected": [
+   "build",
+   "gpu-a",
+   "gpu-b",
+   "bastion",
+   "scratch",
+   "lab"
+  ],
+  "measured": [
+   "build",
+   "gpu-a",
+   "gpu-b",
+   "bastion",
+   "scratch",
+   "lab"
+  ],
+  "ok": true
+ },
+ {
+  "what": "deploys (sleep 3) took 3 s or more before its choices",
+  "tool": "times.txt",
+  "expected": ">= 3 s",
+  "measured": "3.2 s",
+  "ok": true
+ },
+ {
+  "what": "...meanwhile the note counted, with Esc and no b",
+  "tool": "snapshot tool-slow-note",
+  "expected": [
+   true,
+   false
+  ],
+  "measured": [
+   true,
+   false
+  ],
+  "ok": true
+ },
+ {
+  "what": "...then its three choices",
+  "tool": "snapshot tool-slow-choices",
+  "expected": [
+   "staging",
+   "production",
+   "canary"
+  ],
+  "measured": [
+   "staging",
+   "production",
+   "canary"
+  ],
+  "ok": true
+ },
+ {
+  "what": "...production with its colour #d95f43 drawn as a chip",
+  "tool": "snapshot tool-slow-choices (raw)",
+  "expected": true,
+  "measured": true,
+  "ok": true
+ },
+ {
+  "what": "Esc stopped hang: the message",
+  "tool": "snapshot tool-hang",
+  "expected": true,
+  "measured": true,
+  "ok": true
+ },
+ {
+  "what": "after Esc in the note: sleep 600 processes left",
+  "tool": "ps, during the take",
+  "expected": "0",
+  "measured": "0",
+  "ok": true
+ },
+ {
+  "what": "after Ctrl-C in Neovim: sleep 600 processes left",
+  "tool": "ps, during the take",
+  "expected": "0",
+  "measured": "0",
+  "ok": true
+ },
+ {
+  "what": "after Ctrl-C in ac.bash: sleep 600 processes left",
+  "tool": "ps, during the take",
+  "expected": "0",
+  "measured": "0",
+  "ok": true
+ },
+ {
+  "what": "~/inventory.txt is not there",
+  "tool": "os.path",
+  "expected": false,
+  "measured": false,
+  "ok": true
+ },
+ {
+  "what": "...so inventory failed, and tmux said why",
+  "tool": "snapshot tool-fail",
+  "expected": true,
+  "measured": true,
+  "ok": true
+ },
+ {
+  "what": "ssh g, after the rule: the hosts that start with g",
+  "tool": "snapshot bash-ssh",
+  "expected": [
+   "gpu-a",
+   "gpu-b"
+  ],
+  "measured": [
+   "gpu-a",
+   "gpu-b"
+  ],
+  "ok": true
+ },
+ {
+  "what": "...and bash ran the line with the pick",
+  "tool": "~/picks.txt",
+  "expected": "ssh gpu-a\n",
+  "measured": "ssh gpu-a\n",
+  "ok": true
+ },
+ {
+  "what": "git switch f: the branches that start with f, newest first (git's order)",
+  "tool": "snapshot bash-git; git",
+  "expected": [
+   "feature/login",
+   "fix/typo"
+  ],
+  "measured": [
+   "feature/login",
+   "fix/typo"
+  ],
+  "ok": true
+ },
+ {
+  "what": "...and git switched to the pick",
+  "tool": "git branch --show-current",
+  "expected": [
+   "feature/login"
+  ],
+  "measured": [
+   "feature/login"
+  ],
+  "ok": true
+ },
+ {
+  "what": "ac ls t, after the example rule: the lists that start with t",
+  "tool": "snapshot bash-lists; os.listdir",
+  "expected": [
+   "text-snippets",
+   "themes"
+  ],
+  "measured": [
+   "text-snippets",
+   "themes"
+  ],
+  "ok": true
+ },
+ {
+  "what": "...themes' note, its count of words",
+  "tool": "snapshot bash-lists; themes.tsv",
+  "expected": "44 words",
+  "measured": "44 words",
+  "ok": true
+ },
+ {
+  "what": "ac ls text-snippets: KIND menu exactly for the .menu files",
+  "tool": "~/ls.txt; os.stat",
+  "expected": [
+   "branch",
+   "deploys",
+   "hang",
+   "inventory",
+   "lists",
+   "ssh"
+  ],
+  "measured": [
+   "branch",
+   "deploys",
+   "hang",
+   "inventory",
+   "lists",
+   "ssh"
+  ],
+  "ok": true
+ },
+ {
+  "what": "Vim 9.1 saved",
+  "tool": "~/work/apollo/NOTES.md",
+  "expected": "Build box: build\nGPU: gpu-a\nBranch: feature/login\nEnv: staging\n",
+  "measured": "Build box: build\nGPU: gpu-a\nBranch: feature/login\nEnv: staging\n",
+  "ok": true
+ },
+ {
+  "what": "Neovim 0.9 saved",
+  "tool": "~/work/apollo/hosts.txt",
+  "expected": "GPU: gpu-b\nWait: ;;hang kept\n",
+  "measured": "GPU: gpu-b\nWait: ;;hang kept\n",
+  "ok": true
+ },
+ {
+  "what": "ac.bash: picks went into the line",
+  "tool": "~/acbash.txt",
+  "expected": "bastion\nstaging\n",
+  "measured": "bastion\nstaging\n",
+  "ok": true
+ },
+ {
+  "what": "ac.bash: after Ctrl-C the line was still there",
+  "tool": "~/acbash-kept.txt",
+  "expected": ";;hang\n",
+  "measured": ";;hang\n",
+  "ok": true
+ }
+]
