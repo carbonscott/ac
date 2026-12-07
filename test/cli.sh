@@ -98,9 +98,9 @@ ac ls nope > /dev/null 2>&1; check_rc "ls of a missing list" 2 $?
 fresh --example
 unset VISUAL EDITOR
 decode() { local t=$1 nl=$'\n' tb=$'\t'; t=${t//"%0A"/$nl}; t=${t//"%09"/$tb}; t=${t//"%25"/%}; printf '%s' "$t"; }
-has "the example store has a folder list, text-snippets" "text-snippets/       5  4, 5" "$(ac ls)"
+has "the example store has a folder list, text-snippets" "text-snippets/       6  4, 5" "$(ac ls)"
 has "...offered by a trigger rule" "  4  text-snippets       ;;   (trigger)" "$(ac rules)"
-check "the trigger alone lists every entry" "bash-script date-stamp lists lorem now" "$(ac complete ';;' | cut -f2 | paste -sd' ' -)"
+check "the trigger alone lists every entry" "bash-script date-stamp lists lorem now ssh" "$(ac complete ';;' | cut -f2 | paste -sd' ' -)"
 check "trigger + prefix: PRE NAME COLOUR NOTE TRIGGER LIST" "da${TAB}date-stamp${TAB}${TAB}date '+%Y-%m-%d %H:%M:%S %Z'${TAB};;${TAB}text-snippets" "$(ac complete 'echo ;;da' | cut -f1-6)"
 check "the note is the first line" "Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do eiusmod tempor" "$(ac complete ';;lo' | cut -f4)"
 for e in bash-script date-stamp lorem; do
@@ -192,7 +192,7 @@ check "...an empty ARG is still an ARG" ":" "$(ac complete ';;sum:' | cut -f9)"
 check "...and only the first colon splits" ":a:b" "$(ac complete ';;sum:a:b' | cut -f9)"
 out=$(ac complete ';;lo:x'); check_rc "with an ARG, text entries do not match: exit 0" 0 $?
 check "...and print nothing" "" "$out"
-check "with an ARG, every program and menu matches an empty name" "lists now sum" "$(ac complete ';;:5' | cut -f2 | paste -sd' ' -)"
+check "with an ARG, every program and menu matches an empty name" "lists now ssh sum" "$(ac complete ';;:5' | cut -f2 | paste -sd' ' -)"
 ac add hosts db.example.org:5432 > /dev/null; ac rule add hosts 'psql[[:space:]]+' > /dev/null
 check "a file list does not split at a colon" "db.example.org:5432" "$(ac complete 'psql db.example.org:54' | cut -f2)"
 : > "$P/aaa.txt"; printf 'x\n' > "$P/zzz.txt"
@@ -255,7 +255,10 @@ has "help shows ac run" "ac run LIST NAME [ARG]" "$(ac help)"
 # --- menus: executable .menu entries whose output is the choices -------------
 fresh --example
 P=$AC_HOME/lists/text-snippets
-cat > "$T/ssh_config" <<'EOF'
+# The example store's ssh.menu reads ~/.ssh/config: here, a home of its own.
+REAL_HOME=$HOME; export HOME=$T/mh
+mkdir -p "$HOME/.ssh"
+cat > "$HOME/.ssh/config" <<'EOF'
 Host *
     ServerAliveInterval 30
 Host build
@@ -271,21 +274,11 @@ Match host *.internal
 Host lab
     HostName lab.example.org
 EOF
-export SSH_CONFIG=$T/ssh_config
-cat > "$T/ssh.menu" <<'EOF'
-#!/bin/sh
-# hosts in ~/.ssh/config
-awk '
-  function flush(note,  i) { for (i = 1; i <= n; i++) print h[i] "\t\t" note; n = 0 }
-  tolower($1) == "host"     { flush(""); for (i = 2; i <= NF; i++) if ($i !~ /[*?!]/) h[++n] = $i }
-  tolower($1) == "match"    { flush("") }
-  tolower($1) == "hostname" { flush($2) }
-  END                       { flush("") }
-' "$SSH_CONFIG"
-EOF
-out=$(ac add --menu text-snippets ssh < "$T/ssh.menu"); check "ac add --menu" "added ssh to text-snippets, as a menu" "$out"
+[ -x "$P/ssh.menu" ] && ok "init --example: the example ssh.menu, with its run bit" || not_ok "init --example: the example ssh.menu, with its run bit" "$(ls -l "$P")"
+ac rm text-snippets ssh > /dev/null
+out=$(ac add --menu text-snippets ssh < "$ROOT/examples/lists/text-snippets/ssh.menu"); check "ac add --menu" "added ssh to text-snippets, as a menu" "$out"
 [ -x "$P/ssh.menu" ] && ok "...writes NAME.menu with the run bit" || not_ok "...writes NAME.menu with the run bit" "$(ls -l "$P")"
-check "ac ls LIST: its kind is menu, its note the line after #!" "ssh menu hosts in ~/.ssh/config" "$(ac ls text-snippets | grep '^ssh ' | tr -s ' ')"
+check "ac ls LIST: its kind is menu, its note the line after #!" "ssh menu hosts in ~/.ssh/config and the files it includes" "$(ac ls text-snippets | grep '^ssh ' | tr -s ' ')"
 check "in a list, a menu adds KIND menu and an empty ARG" "ssh${TAB};;${TAB}text-snippets${TAB}menu${TAB}" "$(ac complete ';;' | grep "^${TAB}ssh" | cut -f2,5,6,8,9)"
 has "--menu marks a menu with ≡" "≡" "$(ac complete --menu ';;' | grep "${TAB}ssh${TAB}" | cut -f3)"
 out=$(ac complete ';;ssh'); check_rc "named in full, the menu runs: exit 0" 0 $?
@@ -302,6 +295,16 @@ check "named in full, it opens even beside other matches" "build" "$(ac complete
 check "...and with a name only begun, both are listed" "ssh-key: ssh:menu" "$(ac complete ';;ss' | awk -F'\t' '{ print $2 ":" $8 }' | sort | paste -sd' ' -)"
 check "--menu: the choices with their notes" "build    build.example.org" "$(ac complete --menu ';;ssh' | head -1 | cut -f3 | sed 's/\x1b\[[0-9;]*m//g; s/^ *//')"
 check "ac run on a menu prints what it printed" "build${TAB}${TAB}build.example.org" "$(ac run text-snippets ssh | head -1)"
+mkdir -p "$T/ih/.ssh/conf.d"
+printf 'Include conf.d/*.conf\nHost main\n    HostName main.example.org\nInclude ~/.ssh/extra missing.conf\n' > "$T/ih/.ssh/config"
+printf 'Host alpha main\n    HostName alpha.example.org\n' > "$T/ih/.ssh/conf.d/a.conf"
+printf 'Host beta\n' > "$T/ih/.ssh/conf.d/b.conf"
+printf 'Host gamma *.gamma\n' > "$T/ih/.ssh/extra"
+check "the example ssh.menu reads what Include names: from ~/.ssh, ~/, globs; a name once; a missing file skipped" \
+    "main:main.example.org alpha:alpha.example.org beta: gamma:" \
+    "$(HOME=$T/ih ac run text-snippets ssh | awk -F'\t' '{ printf "%s%s:%s", (NR > 1 ? " " : ""), $1, $3 }')"
+out=$(HOME=$T/nossh ac complete ';;ssh' 2>&1); rc=$?
+check "...and with no ~/.ssh/config, it fails, saying so" "3|ac: ssh failed (exit 1): no ~/.ssh/config to read" "$rc|$out"
 
 out=$(ac rule add text-snippets/ssh '(^|[[:space:]])ssh[[:space:]]+'); check "a rule can name a menu" "added rule 6: offer text-snippets/ssh after (^|[[:space:]])ssh[[:space:]]+" "$out"
 check "...then the word narrows its choices, as a plain word" "g${TAB}gpu-a${TAB}${TAB}gpu.lab.example.org" "$(ac complete 'ssh g' | head -1)"
@@ -356,13 +359,13 @@ check "a .menu file with no run bit is text" "text" "$(ac ls text-snippets | awk
 printf '#!/bin/sh\nprintf "x\\n"\n' > "$T/menu-src"; printf '#!/bin/sh\ncp "%s" "$1"\n' "$T/menu-src" > "$T/ed-menu"; chmod +x "$T/ed-menu"
 out=$(VISUAL="$T/ed-menu" ac edit --menu tools2 pick); has "ac edit --menu" "added pick to tools2, as a menu" "$out"
 [ -x "$AC_HOME/lists/tools2/pick.menu" ] && ok "...writes NAME.menu with the run bit" || not_ok "...writes NAME.menu with the run bit"
-ac add --menu themes x < "$T/ssh.menu" > /dev/null 2>&1; check_rc "ac add --menu refuses a file list" 2 $?
+ac add --menu themes x < "$P/ssh.menu" > /dev/null 2>&1; check_rc "ac add --menu refuses a file list" 2 $?
 
 check "the example lists.menu, after ac ls" "text-snippets themes tools2" "$(ac complete 'ac ls t' | cut -f2 | paste -sd' ' -)"
 check "...with counts as notes" "44 words" "$(ac complete 'ac edit them' | cut -f4)"
 has "help shows ac add --menu" "--run|--menu" "$(ac help)"
 has "help shows a rule that names a menu" "ac rule add LIST/NAME CONTEXT" "$(ac help)"
-unset SSH_CONFIG
+export HOME=$REAL_HOME
 
 # --- hand edits and symlinks -------------------------------------------------
 printf '\n  # an indented comment\n\n' >> "$AC_HOME/rules"

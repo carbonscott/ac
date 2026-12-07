@@ -21,21 +21,11 @@ printf 'printf "one\\ntwo\\nthree\\n"\n' | ac add --run text-snippets lines > /d
 printf 'echo "it broke" >&2; exit 3\n' | ac add --run text-snippets boom > /dev/null
 printf 'sleep 30\n' | ac add --run text-snippets slow > /dev/null
 printf 'sleep 3; echo napped\n' | ac add --run text-snippets nap > /dev/null
-# Menus: the hosts in ~/.ssh/config; one slow; one that never ends; one that
-# fails; one that prints the folder it runs in. And a rule that names one.
+# Menus: the example ssh.menu reads this ~/.ssh/config. Then one slow; one
+# that never ends; one that fails; one that prints the folder it runs in. And
+# a rule that names one.
 mkdir -p "$HOME/.ssh"
 printf 'Host *\n    ServerAliveInterval 30\nHost build\n    HostName build.example.org\nHost gpu-a gpu-b\n    HostName gpu.lab.example.org\nHost dev-?\n    User me\nHost lab\n    HostName lab.example.org\n' > "$HOME/.ssh/config"
-cat <<'EOF' | ac add --menu text-snippets ssh > /dev/null
-#!/bin/sh
-# hosts in ~/.ssh/config
-awk '
-  function flush(note,  i) { for (i = 1; i <= n; i++) print h[i] "\t\t" note; n = 0 }
-  tolower($1) == "host"     { flush(""); for (i = 2; i <= NF; i++) if ($i !~ /[*?!]/) h[++n] = $i }
-  tolower($1) == "match"    { flush("") }
-  tolower($1) == "hostname" { flush($2) }
-  END                       { flush("") }
-' ~/.ssh/config
-EOF
 printf '#!/bin/sh\n# slow, then two choices\nsleep 3; printf "alpha\\t\\tthe first\\nbeta\\n"\n' | ac add --menu text-snippets drowsy > /dev/null
 printf '#!/bin/sh\n# never ends\nsleep 30\n' | ac add --menu text-snippets hang > /dev/null
 printf '#!/bin/sh\necho "no hosts file" >&2; exit 2\n' | ac add --menu text-snippets broken > /dev/null

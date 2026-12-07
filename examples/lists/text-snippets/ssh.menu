@@ -1,0 +1,17 @@
+#!/bin/sh
+# hosts in ~/.ssh/config and the files it includes
+cd ~/.ssh 2> /dev/null && [ -r config ] || { echo "no ~/.ssh/config to read" >&2; exit 1; }
+# Include: a path is from ~/.ssh unless it starts with / or ~; globs expand.
+files=config
+for f in $(awk 'tolower($1) == "include" { for (i = 2; i <= NF; i++) { sub(/^~/, ENVIRON["HOME"], $i); print $i } }' config); do
+    [ -r "$f" ] && files="$files $f"
+done
+# Each Host name but a pattern, once, with its HostName as the note.
+awk '
+  function flush(note,  i) { for (i = 1; i <= n; i++) if (!seen[h[i]]++) print h[i] "\t\t" note; n = 0 }
+  FNR == 1                  { flush("") }
+  tolower($1) == "host"     { flush(""); for (i = 2; i <= NF; i++) if ($i !~ /[*?!]/) h[++n] = $i }
+  tolower($1) == "match"    { flush("") }
+  tolower($1) == "hostname" { flush($2) }
+  END                       { flush("") }
+' $files

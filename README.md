@@ -214,20 +214,34 @@ ac add --menu text-snippets ssh < ssh.menu     # or take it from a file
 ac run text-snippets ssh                       # the choices it prints
 ```
 
-For example, `ssh.menu`, the hosts in `~/.ssh/config` with their addresses as
-notes:
+For example, `ssh.menu`, which the example store has: the hosts in
+`~/.ssh/config` and in the files its `Include` lines name, each once, with
+their addresses as notes. Patterns such as `Host *.lab` are left out, as you
+cannot type them as a host.
 
 ```sh
 #!/bin/sh
-# hosts in ~/.ssh/config
+# hosts in ~/.ssh/config and the files it includes
+cd ~/.ssh 2> /dev/null && [ -r config ] || { echo "no ~/.ssh/config to read" >&2; exit 1; }
+# Include: a path is from ~/.ssh unless it starts with / or ~; globs expand.
+files=config
+for f in $(awk 'tolower($1) == "include" { for (i = 2; i <= NF; i++) { sub(/^~/, ENVIRON["HOME"], $i); print $i } }' config); do
+    [ -r "$f" ] && files="$files $f"
+done
+# Each Host name but a pattern, once, with its HostName as the note.
 awk '
-  function flush(note,  i) { for (i = 1; i <= n; i++) print h[i] "\t\t" note; n = 0 }
+  function flush(note,  i) { for (i = 1; i <= n; i++) if (!seen[h[i]]++) print h[i] "\t\t" note; n = 0 }
+  FNR == 1                  { flush("") }
   tolower($1) == "host"     { flush(""); for (i = 2; i <= NF; i++) if ($i !~ /[*?!]/) h[++n] = $i }
   tolower($1) == "match"    { flush("") }
   tolower($1) == "hostname" { flush($2) }
   END                       { flush("") }
-' ~/.ssh/config
+' $files
 ```
+
+It follows `Include` one level deep: an `Include` inside an included file is
+not read. A store made before it was an example can take it with
+`ac add --menu text-snippets ssh < examples/lists/text-snippets/ssh.menu`.
 
 | Type, then Alt-/ | What happens |
 |---|---|
@@ -247,7 +261,7 @@ and blank ones, are not choices. The menu keeps the order it printed them in:
 as you type to narrow it, equally good matches stay in that order, so a menu
 that prints newest first stays so. A `.menu` file without the run bit is text.
 
-The example store has one, `lists.menu`, which the rule
+The example store has another, `lists.menu`, which the rule
 `text-snippets/lists (^|[[:space:]])ac[[:space:]]+(ls|show|edit|add|rm|run)[[:space:]]+`
 offers after `ac ls ` and the other commands that take a list.
 
