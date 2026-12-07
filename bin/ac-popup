@@ -95,7 +95,12 @@ run_stop() { kill -TERM "$runner" 2> /dev/null; wait "$runner" 2> /dev/null; }
 # run to the background.
 run_wait() { # bg
     local i=0
-    while [ ! -e "$rdir/rc" ] && [ $i -lt 50 ]; do sleep 0.02; i=$((i + 1)); done
+    # Most runs end in milliseconds: look often at first, then every 0.1 s.
+    # Few sleeps in all, as each starts a process, which is slow on macOS.
+    while [ ! -e "$rdir/rc" ] && [ $i -lt 14 ]; do
+        if [ $i -lt 5 ]; then sleep 0.02; else sleep 0.1; fi
+        i=$((i + 1))
+    done
     [ -e "$rdir/rc" ] && return 0
     waited=1
     [ -n "$rname" ] || rname=$(cat "$rdir/name" 2> /dev/null)

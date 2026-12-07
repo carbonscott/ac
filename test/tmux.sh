@@ -36,7 +36,7 @@ awk '
   END                       { flush("") }
 ' ~/.ssh/config
 EOF
-printf '#!/bin/sh\n# slow, then two choices\nsleep 2; printf "alpha\\t\\tthe first\\nbeta\\n"\n' | ac add --menu text-snippets drowsy > /dev/null
+printf '#!/bin/sh\n# slow, then two choices\nsleep 3; printf "alpha\\t\\tthe first\\nbeta\\n"\n' | ac add --menu text-snippets drowsy > /dev/null
 printf '#!/bin/sh\n# never ends\nsleep 30\n' | ac add --menu text-snippets hang > /dev/null
 printf '#!/bin/sh\necho "no hosts file" >&2; exit 2\n' | ac add --menu text-snippets broken > /dev/null
 printf '#!/bin/sh\nprintf "%%s\\n" "${PWD##*/}"\n' | ac add --menu text-snippets cwd > /dev/null
