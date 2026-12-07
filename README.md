@@ -343,7 +343,7 @@ key").
 | bash | 3.2+ | 3.2 (macOS), 5.2, 5.3 | `ac` and `ac-popup` |
 | tmux | 3.2+ (`display-popup`) | 3.4, 3.6, 3.8 (macOS) | Alt-/ outside Vim |
 | fzf | | 0.67, 0.74, 0.75 | the menu when there are several matches |
-| Vim / Neovim | Vim 8.2+, Neovim 0.5+ (`autocmd ++once`) | Vim 9.1, Neovim 0.9, 0.11, 0.12 | the editor plugin |
+| Vim / Neovim | Vim 8.0.1486+ (`user_data` in completion items), Neovim 0.5+ | Vim 9.1, Neovim 0.9, 0.11, 0.12 | the editor plugin |
 | bash | 4.0+ (`READLINE_LINE`) | 5.2, 5.3 | only `shell/ac.bash` |
 
 ## Tests

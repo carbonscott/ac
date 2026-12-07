@@ -60,7 +60,7 @@ function! ac#complete() abort
     let &completeopt = 'menu,menuone,noinsert' . (s:popup() ? ',popup' : '')
     augroup ac_done
       autocmd!
-      autocmd CompleteDone * ++once call s:done()
+      autocmd CompleteDone * call s:done()
     augroup END
   endif
   call complete(col('.') - len(l:typed), l:items)
@@ -106,6 +106,8 @@ function! s:item(line) abort
 endfunction
 
 function! s:done() abort
+  " Run once. Vim before 8.1.1113 has no autocmd ++once.
+  autocmd! ac_done
   let &completeopt = s:cot
   let l:ud = get(v:completed_item, 'user_data', '')
   if type(l:ud) != type('') || l:ud !~# '^ac:\d\+$'
