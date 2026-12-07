@@ -218,6 +218,24 @@ check "AC_RUN_TIMEOUT=1: a slow program is stopped" "ac: slow timed out after 1 
 [ "$secs" -le 3 ] && ok "...within ${secs}s" || not_ok "...within ${secs}s"
 sleep 0.3
 check "...with its children" 0 "$(ps -eo args | grep -cx 'sleep 30')"
+printf 'sleep 5.5; echo "late but here"\n' | ac add --run text-snippets late > /dev/null
+start=$(date +%s); out=$(ac run text-snippets late 2>&1); rc=$?; secs=$(( $(date +%s) - start ))
+check "no limit by default: a program of 5.5 s finishes" "late but here|0" "$out|$rc"
+[ "$secs" -ge 5 ] && ok "...after ${secs}s" || not_ok "...after ${secs}s"
+check "AC_RUN_TIMEOUT=0 is no limit too" "391" "$(AC_RUN_TIMEOUT=0 ac run text-snippets sum '17*23')"
+for sig in TERM INT; do
+    # ac itself in the background, with job control on, so INT is not ignored
+    set -m
+    if [ -n "${AC_BASH-}" ]; then "$AC_BASH" "$ROOT/bin/ac" run text-snippets slow > "$T/stopped.out" 2>&1 &
+    else "$ROOT/bin/ac" run text-snippets slow > "$T/stopped.out" 2>&1 &
+    fi
+    p=$!
+    set +m
+    sleep 0.5; kill -$sig $p; wait $p; rc=$?
+    check "$sig stops ac run, and it says so" "ac: slow was stopped|1" "$(cat "$T/stopped.out")|$rc"
+    sleep 1.2
+    check "...with the program's children" 0 "$(ps -eo args | grep -cx 'sleep 30')"
+done
 ac run text-snippets lorem > /dev/null 2>&1; check_rc "ac run refuses text" 2 $?
 has "...and says how to make it a program" "ac edit --run text-snippets lorem" "$(ac run text-snippets lorem 2>&1)"
 ac run themes sonoran-dusk > /dev/null 2>&1; check_rc "ac run refuses a file list" 2 $?
