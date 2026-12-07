@@ -1,0 +1,305 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ac: slow-program note</title>
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&family=Geist+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+/* VOICE work: a small design exploration, the fourth mock-up for ac, before anything is built
+   IDEA the same sonoran-dusk tmux window; a one-row note sits under the word while a slow program runs, and lets go of the keys on request
+   PICTURE a live mock terminal with switches for the time limit and for who holds the keys, beside a timeline of what happened
+   COLOUR white or near-black ground, warm ink, dusk amber #e8a860 as the one accent
+   TYPE Geist 600 + Geist, Geist Mono inside the terminal and code
+   LAYOUT title across the top; terminal two thirds, timeline one third; then a comparison table and the key question; stacks below 900px */
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#12100e);--ink:light-dark(#1a1612,#efe7dc);--mute:light-dark(#5f574e,#a89c8e);--rule:light-dark(#e7e1d9,#2e2925);--panel:light-dark(#f7f3ee,#1b1815);--amber:#e8a860;--amberink:light-dark(#8a4f12,#f0b878);--tbg:#171412;--tfg:#eadfce;--tdim:#8a7d6f;--bad:light-dark(#a3301b,#f08a74);--badbg:light-dark(#fbe9e4,#2c1a15)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Geist,system-ui,sans-serif;overflow-x:clip}
+.band{padding-block:clamp(24px,3.5vw,48px);padding-inline:max(5vw,16px)}
+.wrap{max-width:1240px;margin:0 auto}
+h1{font-size:clamp(32px,4.4vw,46px);line-height:1.05;letter-spacing:-.02em;margin:0 0 14px;text-wrap:balance;font-weight:650}
+h2{font-size:23px;line-height:1.15;letter-spacing:-.01em;margin:0 0 12px;font-weight:620}
+h3{font-size:16px;margin:0}
+p{margin:0 0 12px;max-width:70ch}
+.lede{font-size:18px;max-width:72ch}
+code,pre,.mono{font-family:'Geist Mono',ui-monospace,Menlo,monospace}
+code{font-size:.92em;overflow-wrap:anywhere}
+a{color:var(--amberink)}
+.top{border-bottom:1px solid var(--rule);padding-bottom:20px}
+.tag{display:inline-block;font-size:14px;padding:3px 10px;border-radius:99px;background:var(--panel);border:1px solid var(--rule);color:var(--mute);margin-bottom:12px}
+.ctl{display:flex;flex-wrap:wrap;gap:10px 14px;align-items:center;margin-bottom:12px}
+.ctl>span{color:var(--mute);font-size:15px}
+.seg{display:flex;flex-wrap:wrap;border:1px solid var(--rule);border-radius:10px;overflow:hidden}
+.seg label{position:relative;cursor:pointer}
+.seg input{position:absolute;opacity:0}
+.seg span{display:block;padding:10px 14px;min-height:44px;font-size:15px;border-right:1px solid var(--rule)}
+.seg label:last-child span{border-right:0}
+.seg input:checked+span{background:var(--ink);color:var(--bg)}
+.seg input:focus-visible+span{outline:2px solid var(--amber);outline-offset:-3px}
+.seg input:disabled+span{opacity:.4;cursor:default}
+.seg small{opacity:.7;font-size:13px}
+.stage{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,1fr);gap:24px;align-items:start}
+.term{position:relative;background:var(--tbg);color:var(--tfg);border-radius:10px;overflow:hidden}
+.title{display:flex;gap:7px;align-items:center;padding:9px 12px;background:#221d19;font-size:13px;color:var(--tdim)}
+.title i{width:11px;height:11px;border-radius:50%;background:#3a322b}
+.scr{position:relative;font:15px/1.5 'Geist Mono',ui-monospace,Menlo,monospace;padding:10px 14px;height:calc(9*1.5em + 20px);overflow:hidden}
+.ln{white-space:pre;min-height:1.5em;overflow:hidden}
+.cur{background:var(--tfg);color:var(--tbg)}
+.dim,.tilde{color:var(--tdim)}.ps{color:#e8a860}.no{color:#5a4f45}.b{font-weight:600}
+.note{position:absolute;z-index:2;display:flex;gap:1ch;align-items:center;white-space:nowrap;background:#2e2620;color:var(--tfg);padding:0 1ch;height:1.5em;max-width:calc(100% - 28px);overflow:hidden}
+.note>span:nth-child(n+3)::before{content:'·';margin-right:1ch;color:var(--tdim)}
+.note .sp,.note .t{color:#e8a860}.note .k{color:var(--tdim)}
+.note.inline{position:static;background:none;padding:0}
+.sbar{display:flex;gap:1.5ch;align-items:center;font:14px/1 'Geist Mono',monospace;padding:0 8px;height:30px;background:#e8a860;color:#171412;overflow:hidden;white-space:nowrap}
+.sbar .clock{margin-left:auto}
+.pad{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
+.pad button{font:500 15px Geist,sans-serif;min-height:44px;padding:0 16px;border-radius:8px;border:1px solid var(--rule);background:var(--panel);color:var(--ink);cursor:pointer}
+.pad button.go{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+.pad button:disabled{opacity:.4;cursor:default}
+button:focus-visible{outline:2px solid var(--amber);outline-offset:2px}
+.hint{font-size:14px;color:var(--mute);margin:10px 0 0}
+.log{background:var(--panel);border:1px solid var(--rule);border-radius:10px;padding:18px 18px 10px}
+.log ol{list-style:none;margin:0;padding:0}
+.log li{display:grid;grid-template-columns:4.6em 1fr;gap:10px;padding:0 0 10px;font-size:15px}
+.log li .at{font:500 14px 'Geist Mono',monospace;color:var(--mute);text-align:right;font-variant-numeric:tabular-nums;padding-top:1px}
+.log li.new .at{color:var(--amberink)}
+.log li.off{opacity:.6}
+.log .empty{color:var(--mute);font-size:15px}
+.scroll{overflow-x:auto}
+table{border-collapse:collapse;width:100%;font-size:15px}
+th,td{text-align:left;vertical-align:top;padding:9px 10px;border-bottom:1px solid var(--rule)}
+th{font-weight:600;border-bottom:1.5px solid var(--ink)}
+td:first-child{font-weight:600}
+td.bad{background:var(--badbg);color:var(--bad)}
+td.num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+th small,td small{display:block;font-weight:400;color:var(--mute);font-size:13px}
+.states{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:14px;margin-top:14px}
+.st{display:grid;gap:8px;align-content:start}
+.st .mini{background:var(--tbg);color:var(--tfg);border-radius:8px;padding:10px 12px 0;font:13.5px/1.5 'Geist Mono',monospace;min-height:112px;display:flex;flex-direction:column;overflow:hidden}
+.st .mini .ln{white-space:pre-wrap}
+.st .mini .note{position:static;margin-top:2px;max-width:100%;white-space:normal;height:auto;flex-wrap:wrap;gap:0 1ch}
+.st .mini .bar{margin:auto -12px 0;background:#e8a860;color:#171412;padding:2px 8px;white-space:normal}
+.st p{font-size:15px;color:var(--mute);margin:0}
+.two{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:28px}
+ol.dec{padding-left:22px;margin:0}ol.dec li{margin-bottom:14px}ol.dec .rec{display:block}ol.dec .alt{display:block;color:var(--mute)}
+ul.lim{padding-left:20px;margin:0}ul.lim li{margin-bottom:8px}
+.foot{border-top:1px solid var(--rule);color:var(--mute);font-size:14px}
+@media(max-width:900px){.stage,.two{grid-template-columns:minmax(0,1fr)}.states{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:600px){.scr{font-size:12.5px}.states{grid-template-columns:minmax(0,1fr)}table{font-size:13px}th,td{padding:6px 4px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:7.5em}.stack td::before{content:attr(data-l);float:inline-start;width:7em;margin-inline-start:-7.5em;color:var(--mute);font-weight:400}}
+</style><script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.firstChild?.textContent||''}}).observe(document,{childList:true,subtree:true})</script></head>
+<body>
+<header class="band top"><div class="wrap">
+<span class="tag">Mock-up, 2026-12-07, second draft; approved as recommended, with no default limit, then built</span>
+<h1>Slow programs say so while they run</h1>
+<p class="lede"><strong>When a program runs for more than a second, a one-line note opens under the word: its name, the seconds so far, and the keys that stop it.</strong> By default ac keeps waiting until the program ends, so no action means keep waiting; a time limit, such as 30 s, is a setting. While you wait, the note holds tmux's keys, and <code>b</code> hands them back and lets the program finish in the background. Switch the limit and the keys below to compare.</p>
+</div></header>
+
+<section class="band"><div class="wrap">
+<div class="ctl"><span>The pane runs</span>
+<div class="seg" role="radiogroup" aria-label="The pane runs">
+<label><input type="radio" name="app" value="cli" checked><span>a Python CLI</span></label>
+<label><input type="radio" name="app" value="bash"><span>bash, with ac.bash</span></label>
+<label><input type="radio" name="app" value="vim"><span>Vim</span></label>
+</div>
+<span>The program</span>
+<div class="seg" role="radiogroup" aria-label="The program">
+<label><input type="radio" name="prog" value="now"><span>now <small>3 ms</small></span></label>
+<label><input type="radio" name="prog" value="warm"><span>stats <small>0.5 s</small></span></label>
+<label><input type="radio" name="prog" value="cold" checked><span>stats, empty cache <small>5.3 s</small></span></label>
+<label><input type="radio" name="prog" value="slow"><span>slow <small>never ends</small></span></label>
+</div></div>
+<div class="ctl"><span>Time limit (a setting)</span>
+<div class="seg" role="radiogroup" aria-label="Time limit">
+<label><input type="radio" name="lim" value="0" checked><span>none <small>default</small></span></label>
+<label><input type="radio" name="lim" value="30"><span>30 s</span></label>
+<label><input type="radio" name="lim" value="5"><span>5 s <small>today</small></span></label>
+</div>
+<span>While it runs, in tmux</span>
+<div class="seg" role="radiogroup" aria-label="While it runs, in tmux">
+<label><input type="radio" name="keys" value="hold"><span>the note holds the keys <small>Esc</small></span></label>
+<label><input type="radio" name="keys" value="holdbg" checked><span>…and b lets go <small>Esc, b</small></span></label>
+<label><input type="radio" name="keys" value="free"><span>keys stay free <small>Alt-/</small></span></label>
+</div></div>
+<div class="stage">
+<div>
+<div class="term"><div class="title"><i></i><i></i><i></i><span id="ttl">tmux: main</span></div>
+<div class="scr" id="scr"></div>
+<div class="sbar" id="sbar"></div></div>
+<div class="pad"><button class="go" id="b-go">Press Alt-/</button><button id="b-esc" disabled>Esc</button><button id="b-bg" disabled>b</button><button id="b-type" disabled>Type in the pane</button><button id="b-fast" aria-pressed="false">10× faster</button><button id="b-reset">Reset</button></div>
+<p class="hint" id="hint"></p>
+</div>
+<aside class="log" aria-live="polite"><h2>What happened</h2><ol id="log"><li class="empty">Press Alt-/ to run the program on the line.</li></ol></aside>
+</div>
+</div></section>
+
+<section class="band"><div class="wrap">
+<h2>Three limits, four programs</h2>
+<p>A limit protects against a program that never ends, and that is all it does. With no limit, nothing is ever cut short, and Esc remains for the program that hangs. The 5 s limit of today stopped one of two cold uv runs.</p>
+<div class="scroll"><table class="stack"><thead><tr><th>Program <small>measured on this VM</small></th><th>No limit <small>default: keep waiting</small></th><th>30 s <small>a setting</small></th><th>5 s <small>today</small></th></tr></thead><tbody>
+<tr><td>now <small>3 ms</small></td><td>typed at once</td><td>typed at once</td><td>typed at once</td></tr>
+<tr><td>stats, warm <small>0.41–0.60 s</small></td><td>typed; no note</td><td>typed; no note</td><td>typed; no note</td></tr>
+<tr><td>stats, empty cache <small>4.80 and 5.29 s</small></td><td>a note from 1 s, then typed</td><td>a note from 1 s, then typed</td><td class="bad">stopped at 5 s in one of the two runs; nothing typed</td></tr>
+<tr><td>slow <small>never ends</small></td><td>the note counts until Esc</td><td>stopped at 30 s</td><td>stopped at 5 s</td></tr>
+</tbody></table></div>
+</div></section>
+
+<section class="band"><div class="wrap">
+<h2>Waiting holds tmux's keys, unless you let go</h2>
+<p>A tmux popup takes every key of its client while it is open. With the note as a popup, a program that runs a minute holds that terminal for a minute: you cannot type, switch windows or read another pane. <code>b</code> closes the note and lets the program finish in the background, with its seconds in the status line. When it ends, ac checks the line before it types anything.</p>
+<div class="states">
+<div class="st"><div class="mini"><div class="ln"><span class="ps">mytool&gt; </span>summary: ;;stats:3,1,2</div><div class="note"><span class="sp">⠹</span><span>stats</span><span class="t">7 s</span><span class="k">Esc stop</span><span class="k">b background</span></div><div class="bar">[main] 0:python3*</div></div><h3>1. The note holds the keys</h3><p>No action keeps waiting. Esc stops the program; b lets go.</p></div>
+<div class="st"><div class="mini"><div class="ln"><span class="ps">mytool&gt; </span>summary: ;;stats:3,1,2</div><div class="bar">⠼ ac: stats in the background · 9 s · Alt-/ stops it</div></div><h3>2. Background</h3><p>The keys are yours again. The status line counts; Alt-/ in this pane stops the program.</p></div>
+<div class="st"><div class="mini"><div class="ln"><span class="ps">mytool&gt; </span>summary: n=3 mean=2.0 sd=1.0</div><div class="bar">ac: stats finished</div></div><h3>3. Done, line unchanged</h3><p>The line still ends with the word, so the output takes its place, as if the program had been quick.</p></div>
+<div class="st"><div class="mini"><div class="ln"><span class="ps">mytool&gt; </span>summary: ;;stats:3,1,2 and more</div><div class="bar">ac: stats finished; the line changed, so its output is in the paste buffer: prefix ] pastes it</div></div><h3>4. Done, line changed</h3><p>You typed after the word, so nothing is typed; the output waits in tmux's paste buffer.</p></div>
+</div>
+</div></section>
+
+<section class="band"><div class="wrap two">
+<div>
+<h2>Four choices, each with a recommendation</h2>
+<ol class="dec">
+<li><strong>The default limit.</strong><span class="rec">Recommended: none, so no action means keep waiting. A limit is a setting: <code>set -g @ac-run-timeout 30</code>, <code>let g:ac_run_timeout = 30</code>, or <code>AC_RUN_TIMEOUT=30</code>.</span><span class="alt">Or: 30 s by default, which still guards against a hang but cuts off a long build. Or: 5 s, as today, which stops a cold uv run by chance.</span></li>
+<li><strong>The keys in tmux while waiting.</strong><span class="rec">Recommended: the note holds them; Esc stops the program and <code>b</code> sends it to the background.</span><span class="alt">Or: the note holds them and only Esc helps, so a slow program holds the terminal until it ends. Or: they stay free, with the note in the status line and Alt-/ again to stop it. That never blocks, but the note is far from the word and Esc goes to the program in the pane.</span></li>
+<li><strong>Where a background program's output goes.</strong><span class="rec">Recommended: typed if the line still ends with the word, otherwise into tmux's paste buffer, with a message.</span><span class="alt">Or: always into the paste buffer. Or: typed wherever the cursor is, which can land in the wrong program.</span></li>
+<li><strong>When the note opens.</strong><span class="rec">Recommended: after 1 s. Warm uv scripts took 0.16 to 0.60 s, so they never show it.</span><span class="alt">Or: after 0.5 s, so the note would flash for warm pandas at 0.52 s.</span></li>
+</ol>
+<h2 style="margin-top:24px">In Vim and in ac.bash</h2>
+<p>Both wait for the program in the foreground. The note is on Vim's message line, and on bash's line after the text being completed, and it counts; Ctrl-C stops the program, and so does Esc in <code>ac.bash</code>. There is no background there: an editor or shell that kept going would leave nowhere sure to put the output. Vim would run the program as a job and redraw the note every 100 ms while it waits, so Vim needs 8.2 or Neovim, as the plugin already does.</p>
+</div>
+<div>
+<h2>Checked today, to ground the design</h2>
+<ul class="lim">
+<li>In tmux 3.4, while a one-row popup was open, typed text and <code>prefix n</code> reached neither the pane nor tmux. They were not replayed when it closed. That is why the note offers <code>b</code>.</li>
+<li><code>display-message -d 0</code> kept a message in the status line while typed keys still went to the pane, which the background state needs.</li>
+<li>A borderless one-row popup (<code>display-popup -B -h 1</code>) drew a spinner and a count at a given column. <code>display-popup -C</code> from another process closed it. tmux 3.2 has no <code>-B</code>, so there the note would be a 3-row box.</li>
+</ul>
+<div class="scroll" style="margin-top:14px"><table><thead><tr><th>Program, uv 0.11.28</th><th>Empty cache</th><th>Warm</th></tr></thead><tbody>
+<tr><td>a script needing <code>pandas</code></td><td class="num">5.29 s, 4.80 s</td><td class="num">0.41–0.60 s</td></tr>
+<tr><td>a script needing <code>rich</code></td><td class="num">1.18 s</td><td class="num">0.16 s</td></tr>
+<tr><td><code>uvx ruff --version</code></td><td class="num">1.64 s</td><td class="num">0.04 s</td></tr>
+<tr><td>the last proof's programs</td><td class="num" colspan="2">3–33 ms</td></tr>
+</tbody></table></div>
+<p class="hint">Each time is from one run on this VM. The 4.80 s run went through <code>ac run</code>, just under today's 5 s limit.</p>
+<h2 style="margin-top:24px">What the build would change</h2>
+<ul class="lim">
+<li><code>bin/ac</code>: <code>ac run</code> waits with no limit unless one is set; <code>AC_RUN_TIMEOUT=0</code> means none.</li>
+<li><code>bin/ac-popup</code>: a one-second timer opens the note under the word. Esc stops the run; <code>b</code> closes the note and moves the count to the status line, where Alt-/ in that pane stops it. At the end, the output is typed if the line still ends with the word, or else goes into a paste buffer.</li>
+<li><code>shell/ac.bash</code>, <code>autoload/ac.vim</code>: the counting note, and Ctrl-C to stop.</li>
+<li>Tests: under 1 s, no note; over 1 s, a note; Esc and Ctrl-C stop; <code>b</code>, with the line unchanged and with it changed; a limit stops a program.</li>
+</ul>
+</div>
+</div></section>
+
+<footer class="band foot"><div class="wrap">
+<p>A mock-up for <a href="https://github.com/carbonscott/ac">carbonscott/ac</a>, approved and then built; <a href="https://carbonscott.github.io/ac/proofs/">the proofs</a> show the build working. In the build, <code>ac.bash</code> shows the line and then the count, as bash clears its line while it waits. It follows <a href="https://carbonscott.github.io/ac/mockups/computed-snippets/">computed snippets</a>, which is built. The first draft special-cased a program's first run; this one treats every slow program the same. The timings are from one run each on a Linux VM; <code>stats</code> prints a made-up one-line summary in this mock.</p>
+</div></footer>
+
+<script>
+{
+const $=id=>document.getElementById(id);
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const p2=n=>String(n).padStart(2,'0');
+const stamp=()=>{const d=new Date();let z='UTC';try{z=new Intl.DateTimeFormat('en-US',{timeZoneName:'short'}).formatToParts(d).find(x=>x.type==='timeZoneName').value}catch(e){}return`${d.getFullYear()}-${p2(d.getMonth()+1)}-${p2(d.getDate())} ${p2(d.getHours())}:${p2(d.getMinutes())}:${p2(d.getSeconds())} ${z}`};
+const SHOW=1,SPIN='⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏',still=matchMedia('(prefers-reduced-motion: reduce)').matches;
+const STATS={cli:'summary: ;;stats:3,1,2',bash:'echo ;;stats:3,1,2',vim:'Summary: ;;stats:3,1,2'};
+const PROGS={
+  now:{name:'now',dur:0.003,out:stamp,word:';;now',typed:{cli:'at: ;;now',bash:'echo ;;now',vim:'Built ;;now'}},
+  warm:{name:'stats',dur:0.52,out:()=>'n=3 mean=2.0 sd=1.0',word:';;stats:3,1,2',typed:STATS},
+  cold:{name:'stats',dur:5.29,out:()=>'n=3 mean=2.0 sd=1.0',word:';;stats:3,1,2',typed:STATS},
+  slow:{name:'slow',dur:Infinity,word:';;slow',typed:{cli:'wait: ;;slow',bash:'echo ;;slow',vim:'Wait ;;slow'}}
+};
+let app='cli',prog='cold',lim=0,keys='holdbg',fast=false;
+let hist={cli:[],bash:[],vim:['Notes','']},line='',run=null,msg=null,msgT=0,tick=0,entries=[];
+
+const val=n=>document.querySelector(`input[name=${n}]:checked`).value;
+function say(m){msg=m;clearTimeout(msgT);msgT=setTimeout(()=>{msg=null;draw()},5000)}
+function log(at,t,cls){entries.push({at,t,cls});logDraw()}
+function logDraw(){$('log').innerHTML=entries.length?entries.map(e=>`<li class="${e.cls||''}"><span class="at">${e.at.toFixed(e.at<10?2:1)} s</span><span>${e.t}</span></li>`).join(''):'<li class="empty">Press Alt-/ to run the program on the line.</li>'}
+const secs=el=>`${Math.floor(el)} s${run&&run.lim?' of '+run.lim:''}`;
+const sp=el=>still?'…':SPIN[Math.floor(el*10)%10];
+const free=()=>!!run&&(run.bg||(app==='cli'&&keys==='free'));   // keys with the pane; the count in the status line
+
+function noteSpans(el){
+  const k=app==='cli'?(keys==='hold'?['Esc stops it']:['Esc stop','b background']):['Ctrl-C stops it'];
+  return`<span class="sp">${sp(el)}</span><span>${PROGS[prog].name}</span><span class="t">${secs(el)}</span>${k.map(x=>`<span class="k">${x}</span>`).join('')}`;
+}
+function draw(){
+  const P=PROGS[prog],rows=[],el=run?run.el:0,shown=!!run&&el>=SHOW;
+  let note='',bar='';
+  if(app==='vim'){
+    hist.vim.forEach((t,i)=>rows.push(`<span class="no">${String(i+1).padStart(3)} </span>${esc(t)}`));
+    rows.push(`<span class="no">${String(hist.vim.length+1).padStart(3)} </span>${esc(line)}<span class="cur"> </span>`);
+    while(rows.length<7)rows.push('<span class="tilde">~</span>');
+    rows.push('<span class="b">NOTES.md [+]</span>');
+    rows.push(msg?esc(msg):shown?`ac: ${P.name} · ${secs(el)} · Ctrl-C stops it`:'<span class="b">-- INSERT --</span>');
+  }else{
+    const pre=app==='cli'?'mytool> ':'$ ';
+    hist[app].forEach(h=>rows.push(h));
+    rows.push(`<span class="ps">${pre}</span>${esc(line)}<span class="cur"> </span>`);
+    const row=Math.min(rows.length,9)-1;
+    if(shown&&app==='bash')rows.push(`<span class="note inline">${noteSpans(el)}</span>`);
+    if(shown&&app==='cli'&&!free()){const col=pre.length+line.length-P.word.length;note=`<span class="note" style="left:calc(14px + ${Math.max(0,col)}ch);top:calc(10px + ${row+1}*1.5em)">${noteSpans(el)}</span>`}
+    if(shown&&app==='cli'&&free())bar=`${sp(el)} ac: ${P.name} ${run.bg?'in the background':'running'} · ${secs(el)} · Alt-/ stops it`;
+  }
+  $('scr').innerHTML=rows.slice(-9).map(r=>`<div class="ln">${r}</div>`).join('')+note;
+  const cmd={cli:'python3',bash:'bash',vim:'vim'}[app],d=new Date();
+  $('sbar').innerHTML=msg&&app!=='vim'?esc(msg):bar?esc(bar):`<span>[main]</span><span>0:${cmd}*</span><span class="clock">${p2(d.getHours())}:${p2(d.getMinutes())}</span>`;
+  $('ttl').textContent=`tmux: main · ${cmd} · ~/work/apollo`;
+  $('b-esc').textContent=app==='cli'?'Esc':'Ctrl-C';
+  $('b-go').textContent=run?(free()?'Alt-/ again: stop':'Alt-/'):'Press Alt-/';
+  $('b-go').disabled=!!run&&!free();
+  $('b-esc').disabled=!(run&&(app!=='cli'||(shown&&!free())));
+  $('b-bg').disabled=!(run&&app==='cli'&&keys==='holdbg'&&shown&&!run.bg);
+  $('b-type').disabled=!(run&&app==='cli'&&free()&&!run.typed);
+  for(const r of document.querySelectorAll('input[name=keys]'))r.disabled=app!=='cli'||!!run;
+  $('hint').textContent=app==='cli'
+    ?'While the note is open it takes the keys, as a tmux popup does: only its own keys work. In the background, or with the keys free, “Type in the pane” stands for typing after the word.'
+    :`${app==='vim'?'Vim':'bash'} waits in the foreground, so Ctrl-C is the only key while it runs; the switch for tmux's keys does not apply.`;
+}
+function go(){
+  if(run){if(free())stop('alt');return}
+  const P=PROGS[prog];
+  if(!line.endsWith(P.word)){                 // the last result stays above; the next line is typed
+    if(app==='vim')hist.vim.push(line);else hist[app].push(`<span class="ps">${app==='cli'?'mytool&gt; ':'$ '}</span>${esc(line)}`);
+    line=P.typed[app];
+  }
+  entries=[];msg=null;
+  log(0,`Alt-/: one match, <code>${P.name}</code>, a program. <code>ac run</code> starts it, ${lim?`with a ${lim} s limit`:'with no time limit'}.`);
+  run={t0:performance.now(),el:0,lim,dur:P.dur,shown:false,bg:false,typed:false};
+  draw();tick=setInterval(step,100);step();
+}
+function step(){
+  const P=PROGS[prog],el=(performance.now()-run.t0)/1000*(fast?10:1);run.el=el;
+  if(!run.shown&&el>=SHOW&&el<run.dur&&!(run.lim&&el>=run.lim)){run.shown=true;
+    log(SHOW,app==='vim'?"Still running after 1 s: the note on Vim's message line, counting.":app==='bash'?'Still running after 1 s: the note under the prompt, counting.':keys==='free'?'Still running after 1 s: the count in the status line. The keys stay with the pane.':'Still running after 1 s: the note opens under the word, and holds the keys.','new')}
+  if(el>=run.dur){const d=run.dur,out=P.out(),bg=run.bg,changed=run.typed;finish();
+    if(changed){say(`ac: ${P.name} finished; the line changed, so its output is in the paste buffer: prefix ] pastes it`);log(d,`It printed <code>${esc(out)}</code>. The line no longer ends with <code>${esc(P.word)}</code>, so nothing was typed: the output went into tmux's paste buffer.`,'new')}
+    else{line=line.slice(0,line.length-P.word.length)+out;if(bg)say(`ac: ${P.name} finished`);log(d,`It printed <code>${esc(out)}</code>${d>=SHOW?'; the note closed':''}. The output was typed in place of <code>${esc(P.word)}</code>.`)}
+    draw();return}
+  if(run.lim&&el>=run.lim){const l=run.lim;finish();say(`ac: ${P.name} stopped at the ${l} s limit; nothing typed`);log(l,'The limit: the program and its children were stopped. Nothing typed; the word stays.','off');draw();return}
+  draw();
+}
+function finish(){clearInterval(tick);run=null}
+function stop(how){
+  if(!run)return;const el=run.el,P=PROGS[prog];finish();
+  say(`ac: stopped ${P.name}; nothing typed`);
+  log(el,`${how==='alt'?'Alt-/ again in the pane':how}: the program and its children were stopped. Nothing typed; the word stays.`,'off');draw();
+}
+function background(){
+  if(!run)return;run.bg=true;
+  log(run.el,'b: the note closed and the keys came back. The program runs on; the status line counts, and Alt-/ in this pane stops it.','new');draw();
+}
+function typeMore(){if(!run)return;line+=' and more';run.typed=true;log(run.el,'Typed after the word, as you might while waiting.');draw()}
+function reset(){if(run)finish();msg=null;entries=[];line=PROGS[prog].typed[app];draw();logDraw()}
+
+$('b-go').onclick=go;
+$('b-esc').onclick=()=>stop(app==='cli'?'Esc':'Ctrl-C');
+$('b-bg').onclick=background;
+$('b-type').onclick=typeMore;
+$('b-fast').onclick=()=>{fast=!fast;$('b-fast').setAttribute('aria-pressed',String(fast));$('b-fast').textContent=fast?'Real time':'10× faster'};
+$('b-reset').onclick=()=>{hist={cli:[],bash:[],vim:['Notes','']};reset()};
+for(const n of ['app','prog','lim','keys'])for(const r of document.querySelectorAll(`input[name=${n}]`))r.onchange=()=>{app=val('app');prog=val('prog');lim=+val('lim');keys=val('keys');if(n==='keys'||n==='lim'){if(run)finish();draw()}else reset()};
+document.addEventListener('keydown',e=>{if(!run)return;if(e.key==='Escape'&&!$('b-esc').disabled){e.preventDefault();stop(app==='cli'?'Esc':'Ctrl-C')}if(e.key==='b'&&!$('b-bg').disabled)background()});
+reset();
+}
+</script>
+</body></html>
