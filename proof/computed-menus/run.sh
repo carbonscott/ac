@@ -144,7 +144,7 @@ left() { # name: how many of the never-ending menu's processes are left
 stamp() { printf '%s %s\n' "$1" "$(date +%s.%N)" >> "$H/times.txt"; }
 
 # --- start recording -----------------------------------------------------------
-R -f "$OUT/rec.conf" new-session -d -s rec -x 110 -y 30 \
+R -f "$OUT/rec.conf" new-session -d -s rec -x 110 -y 34 \
     "cd '$H' && HOME='$H' asciinema rec -q --overwrite -c 'bash --login' '$OUT/demo.cast'"
 sleep 1.5; prompt
 
@@ -276,9 +276,9 @@ typ 'echo ;;deploys'; line '$ echo ;;deploys'
 key M-/; see 'deploys · 1 s · Ctrl-C stops it'; sleep 0.4
 snap acbash-slow
 see 'the test cluster' 100; key Enter; line '$ echo staging'; typ ' >> ~/acbash.txt'; key Enter; prompt; sleep 0.3
-typ 'echo ;;hang'; line '$ echo ;;hang'
-key M-/; see 'hang · 2 s'; key C-c; see 'ac: stopped hang; nothing typed'; line '$ echo ;;hang'; sleep 0.4
-typ ' > ~/acbash-kept.txt'
+typ "echo ';;hang"; line "\$ echo ';;hang"
+key M-/; see 'hang · 2 s'; key C-c; see 'ac: stopped hang; nothing typed'; line "\$ echo ';;hang"; sleep 0.4
+typ "' > ~/acbash-kept.txt"
 snap acbash-stop
 key Enter; prompt
 left acbash
