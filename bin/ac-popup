@@ -11,6 +11,14 @@
 #                     so a newline never runs a command or sends half a prompt
 # The list defaults to 'claude bash'. bash counts only when it is 5.1 or later,
 # which takes a paste whole; older bash would run each line as a command.
+#
+# A pick that is a program (an executable entry) is run first, by ac run, in
+# the pane's folder, and what it prints goes in by the same rules. If it
+# fails, nothing goes in and tmux shows ac run's message.
+#
+# A bash that sourced shell/ac.bash handles the key itself: when that very
+# shell is at its prompt, this hands it Alt-/, so programs run in its own
+# folder and with its own variables.
 pane=${1:?usage: ac-popup PANE [CLIENT]}
 client=${2-}
 
@@ -21,7 +29,7 @@ while [ -L "$self" ]; do
 done
 ac=${AC_BIN:-$(cd "$(dirname "$self")" && pwd)/ac}
 
-msg() { tmux display-message ${client:+-c "$client"} "ac: $1"; }
+msg() { local m="ac: ${1#ac: }"; tmux display-message ${client:+-c "$client"} "${m//#/##}"; }
 
 # An entry's text, as ac complete encodes it on one line.
 decode() {
@@ -47,24 +55,37 @@ paste_ok() {
     [ "${v:-0}" -ge 501 ]
 }
 
+# Is the pane's foreground process a bash that sourced ac.bash? It stored its
+# PID in the pane option @ac-bash; the terminal's foreground process group is
+# that PID only while that shell waits at its prompt.
+shells=$(tmux show-option -pqv -t "$pane" @ac-bash 2> /dev/null)
+if [ -n "$shells" ]; then
+    fg=$(ps -o tpgid= -p "$(tmux display-message -p -t "$pane" '#{pane_pid}')" 2> /dev/null | tr -d ' ')
+    case " $shells " in *" ${fg:-none} "*) tmux send-keys -t "$pane" M-/; exit 0 ;; esac
+fi
+
 read -r cx cy pl pt ph ww wh top < <(tmux display-message -p -t "$pane" \
     '#{cursor_x} #{cursor_y} #{pane_left} #{pane_top} #{pane_height} #{window_width} #{window_height} #{?#{==:#{status-position},top},1,0}')
 row=$(tmux capture-pane -p -t "$pane" -S "$cy" -E "$cy")
 printf -v row '%-*s' "$cx" "$row"        # capture-pane drops trailing spaces
 out=$("$ac" complete --menu "${row:0:$cx}") || { msg "nothing to complete here"; exit 0; }
 [ -n "$out" ] || { msg "no match"; exit 0; }
-# Each line: PRE NAME DISPLAY [TRIGGER LIST TEXT]
+# Each line: PRE NAME DISPLAY [TRIGGER LIST TEXT [KIND ARG]]
 pre=${out%%$'\t'*}
 first=$(printf '%s\n' "$out" | head -1)
 trig=$(printf '%s\n' "$first" | cut -f4)
 list=$(printf '%s\n' "$first" | cut -f5)
+argf=$(printf '%s\n' "$first" | cut -f8)       # ":ARG" after a program's name, or empty
 n=$(printf '%s\n' "$out" | wc -l | tr -d ' ')
 texts=$(printf '%s\n' "$out" | cut -f6 | grep -c .)
+dir=$(tmux display-message -p -t "$pane" '#{pane_current_path}')
 
 pick=''
 if [ "$n" -eq 1 ]; then
     pick=$(printf '%s\n' "$out" | cut -f2-)
-    case $(printf '%s\n' "$pick" | cut -f5) in *%0A*) pick='' ;; esac   # several lines: show them first
+    if [ "$(printf '%s\n' "$pick" | cut -f6)" != run ]; then    # a program runs at once
+        case $(printf '%s\n' "$pick" | cut -f5) in *%0A*) pick='' ;; esac   # several lines: show them first
+    fi
 fi
 if [ -z "$pick" ]; then
     command -v fzf > /dev/null || { msg "fzf is not installed"; exit 0; }
@@ -80,31 +101,48 @@ if [ -z "$pick" ]; then
         [ "$w" -gt 44 ] && w=44
         w=$((w + 60)) h=16
         [ "$h" -gt $((wh - 1)) ] && h=$((wh - 1))
-        printf -v preview ' --preview=%q --preview-window=right,60%%,wrap' "$(printf '%q' "$ac") show $list {1}"
+        # A program's preview says where it will run; it runs only when picked.
+        printf -v preview ' --preview=%q --preview-window=right,60%%,wrap' \
+            "[ {6} = run ] && printf '\\033[33m▶ runs when picked, in %s\\033[0m\\n\\n' \"\$AC_DIR\"; $(printf '%q' "$ac") show $list {1}"
     fi
     [ "$w" -gt "$ww" ] && w=$ww
-    x=$((pl + cx - ${#trig} - ${#pre})); [ $((x + w)) -gt "$ww" ] && x=$((ww - w)); [ "$x" -lt 0 ] && x=0
+    x=$((pl + cx - ${#trig} - ${#pre} - ${#argf})); [ $((x + w)) -gt "$ww" ] && x=$((ww - w)); [ "$x" -lt 0 ] && x=0
     # -y is the popup's bottom edge: below the cursor row, or above it if no room.
     if [ $((cy + 1 + h)) -gt "$ph" ] && [ "$cy" -ge "$h" ]; then
         y=$((top + pt + cy))
     else
         y=$((top + pt + cy + 1 + h))
     fi
-    printf 'export SHELL=/bin/sh\nexec fzf --ansi --reverse --no-info -d %q --with-nth 2 --query=%q%s < %q > %q\n' \
-        '\t' "$pre" "$preview" "$tmp/in" "$tmp/out" > "$tmp/run"
+    printf 'export SHELL=/bin/sh AC_DIR=%q\nexec fzf --ansi --reverse --no-info -d %q --with-nth 2 --query=%q%s < %q > %q\n' \
+        "${dir/#$HOME/\~}" '\t' "$pre" "$preview" "$tmp/in" "$tmp/out" > "$tmp/run"
     tmux display-popup -E ${client:+-c "$client"} -t "$pane" -x "$x" -y "$y" -w "$w" -h "$h" "bash '$tmp/run'"
     pick=$(cat "$tmp/out" 2> /dev/null)
     rm -rf "$tmp"
 fi
 [ -n "$pick" ] || exit 0
 
-# The pick's line: NAME DISPLAY [TRIGGER LIST TEXT]
+# The pick's line: NAME DISPLAY [TRIGGER LIST TEXT [KIND ARG]]
 name=$(printf '%s\n' "$pick" | cut -f1)
 text=$(printf '%s\n' "$pick" | cut -f5)
-if [ -n "$text" ]; then text=$(decode "$text"); else text=$name; fi
-gone=$trig$pre                          # the typed text the pick replaces
-if [ -z "$trig" ] && [ "${text:0:${#pre}}" = "$pre" ]; then
-    text=${text:${#pre}} gone=''          # a word: type only the rest of it
+kind=$(printf '%s\n' "$pick" | cut -f6)
+gone=$trig$pre$argf                     # the typed text the pick replaces
+if [ "$kind" = run ]; then
+    # Run it in the pane's folder; tmux's own folder and variables are not the
+    # pane's. ARG, if typed, is $1. On failure, show why and type nothing.
+    err=$(mktemp "${TMPDIR:-/tmp}/ac.XXXXXX") || exit 0
+    limit=$(tmux show-option -gqv @ac-run-timeout)
+    cmd=$(tmux display-message -p -t "$pane" '#{pane_current_command}')
+    if text=$(cd "$dir" 2> /dev/null || cd; AC_LINE=${row:0:$((cx - ${#gone}))} AC_APP=$cmd AC_RUN_TIMEOUT=${limit:-5} \
+        "$ac" run "$list" "$name" ${argf:+"${argf#:}"} 2> "$err"); then
+        rm -f "$err"
+    else
+        msg "$(tail -1 "$err")"; rm -f "$err"; exit 0
+    fi
+else
+    if [ -n "$text" ]; then text=$(decode "$text"); else text=$name; fi
+    if [ -z "$trig" ] && [ "${text:0:${#pre}}" = "$pre" ]; then
+        text=${text:${#pre}} gone=''      # a word: type only the rest of it
+    fi
 fi
 mode=''
 case $text in

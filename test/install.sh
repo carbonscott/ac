@@ -13,7 +13,7 @@ out=$("$ROOT/install.sh" --example 2>&1); check_rc "first run succeeds" 0 $?
 check "ac is linked" "$ROOT/bin/ac" "$(readlink "$HOME/.local/bin/ac")"
 check "ac-popup is linked" "$ROOT/bin/ac-popup" "$(readlink "$HOME/.local/bin/ac-popup")"
 check "the example store is created" 44 "$("$HOME/.local/bin/ac" complete 'TERM_THEME=' | wc -l | tr -d ' ')"
-check "...with the text-snippets folder list" "bash-script date-stamp lorem" "$("$HOME/.local/bin/ac" complete ';;' | cut -f2 | paste -sd' ' -)"
+check "...with the text-snippets folder list" "bash-script date-stamp lorem now" "$("$HOME/.local/bin/ac" complete ';;' | cut -f2 | paste -sd' ' -)"
 check "tmux.conf keeps what it had" "set -g prefix C-q" "$(head -1 "$HOME/.tmux.conf")"
 check "tmux.conf gets one run-shell line" "run-shell '$ROOT/ac.tmux'" "$(grep run-shell "$HOME/.tmux.conf")"
 if command -v nvim > /dev/null; then

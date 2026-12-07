@@ -13,6 +13,13 @@ unset TMUX TMUX_PANE
 export TMUX_TMPDIR=$T HOME=$T/home AC_HOME=$T/store PATH="$ROOT/bin:$PATH" MYTOOL_LOG=$T/mytool.log
 mkdir -p "$HOME"
 ac init --example > /dev/null
+# Programs, for the run tests: plain sh, so they run wherever the tests do.
+mkdir -p "$T/proj"
+printf '#!/bin/sh\n# arithmetic: ;;sum:17*23\necho $(( $1 ))\n' | ac add --run text-snippets sum > /dev/null
+printf 'printf "%%s in %%s" "${PROJECT:-no PROJECT}" "${PWD##*/}"\n' | ac add --run text-snippets where > /dev/null
+printf 'printf "one\\ntwo\\nthree\\n"\n' | ac add --run text-snippets lines > /dev/null
+printf 'echo "it broke" >&2; exit 3\n' | ac add --run text-snippets boom > /dev/null
+printf 'sleep 30\n' | ac add --run text-snippets slow > /dev/null
 echo "# $(tmux -V), fzf $(fzf --version | cut -d' ' -f1), $(bash --version | head -1 | sed 's/ (.*//')"
 command -v nvim > /dev/null && echo "# $(nvim --version | head -1)"
 
@@ -45,7 +52,7 @@ until_line() { # pane text: wait up to 10 s for the cursor line to read exactly 
     while [ $i -lt 100 ]; do [ "$(cur "$1")" = "$2" ] && return 0; sleep 0.1; i=$((i + 1)); done
     return 1
 }
-win() { IN new-window -t "t:" -n "$1" "$2"; IN select-window -t "t:$1"; }
+win() { IN new-window -t "t:" -n "$1" ${3:+-c "$3"} "$2"; IN select-window -t "t:$1"; }   # name command [folder]
 until_has screen "[t]" || { not_ok "outer client attached"; finish; exit; }
 
 # --- a third-party CLI: tmux popup ------------------------------------------
@@ -146,6 +153,56 @@ key Escape; until_gone "┌"
 check "...and Esc leaves the line as it was" "mytool> ;;" "$(cur t:tool)"
 key C-u; key Enter
 
+# --- programs through the popup ---------------------------------------------
+typ 'total ;;sum:17*23'; until_line t:tool 'mytool> total ;;sum:17*23'
+key M-/
+until_line t:tool 'mytool> total 391' && ok "a program with an argument runs at once; its output replaces ;;sum:17*23" || not_ok "a program with an argument runs at once; its output replaces ;;sum:17*23" "$(cur t:tool)"
+screen | grep -qF "┌" && not_ok "...with no popup" || ok "...with no popup"
+key Enter
+until_has pane "received: 'total 391'" t:tool && ok "...and the CLI reads it" || not_ok "...and the CLI reads it" "$(pane t:tool | grep -v '^ *$' | tail -2)"
+until_line t:tool 'mytool>'
+typ ';;lines'; until_line t:tool 'mytool> ;;lines'
+key M-/
+until_line t:tool 'mytool> one two three' && ok "output of several lines, into a program not on the paste list: joined" || not_ok "output of several lines, into a program not on the paste list: joined" "$(cur t:tool)"
+: > "$MYTOOL_LOG"; key Enter
+until_has pane "received: 'one two three'" t:tool; sleep 0.3
+check "...and read as one input" "one two three" "$(cat "$MYTOOL_LOG")"
+until_line t:tool 'mytool>'
+typ ';;boom'; until_line t:tool 'mytool> ;;boom'
+key M-/
+until_has screen "ac: boom failed (exit 3): it broke" && ok "a failing program: tmux shows its exit and stderr" || not_ok "a failing program: tmux shows its exit and stderr" "$(screen | grep -v '^ *$' | tail -2)"
+check "...and the typed text stays" "mytool> ;;boom" "$(cur t:tool)"
+IN set -g @ac-run-timeout 1
+key C-u; typ ';;slow'; until_line t:tool 'mytool> ;;slow'
+key M-/
+until_has screen "ac: slow timed out after 1 s" && ok "@ac-run-timeout 1: a slow program is stopped, with a message" || not_ok "@ac-run-timeout 1: a slow program is stopped, with a message" "$(screen | grep -v '^ *$' | tail -2)"
+IN set -gu @ac-run-timeout
+key C-u; typ ';;'; until_line t:tool 'mytool> ;;'
+key M-/; until_has screen "bash-script"
+has "the menu marks a program with ▶" "▶" "$(screen | grep ' boom ')"
+typ 'whe'; until_has screen "> whe"
+until_has screen "runs when picked, in" && ok "...and its preview says it runs when picked, and where" || not_ok "...and its preview says it runs when picked, and where" "$(screen | grep -v '^ *$' | head -8)"
+key Enter; until_gone "┌"
+here=$(IN display -p -t t:tool '#{pane_current_path}')
+until_line t:tool "mytool> no PROJECT in ${here##*/}" && ok "picked from the menu, it runs in the pane's folder" || not_ok "picked from the menu, it runs in the pane's folder" "$(cur t:tool)"
+key C-u; key Enter
+
+win where "env PS1='$ ' bash --norc --noprofile" "$T/proj"
+until_has screen '$ '
+typ 'export PROJECT=apollo'; key Enter; key C-l; until_line t:where '$'
+typ 'echo ;;where'; until_line t:where '$ echo ;;where'
+key M-/
+until_line t:where '$ echo no PROJECT in proj' && ok "bash through the popup: the program runs in the pane's folder, without the pane's exports" || not_ok "bash through the popup: the program runs in the pane's folder, without the pane's exports" "$(cur t:where)"
+key C-u
+typ "printf '%s' \";;lines"; until_line t:where "\$ printf '%s' \";;lines"
+key M-/; until_has screen "three"
+typ "\" > '$T/lines.txt'"; key Enter; until_has pane '$ ' t:where; sleep 0.3
+if [ "$(bash -c 'echo $((BASH_VERSINFO[0] * 100 + BASH_VERSINFO[1]))')" -ge 501 ]; then
+    check "...and output of several lines is pasted whole" "one|two|three" "$(paste -sd'|' - < "$T/lines.txt")"
+else
+    check "...and output of several lines is joined for this older bash" "one two three" "$(cat "$T/lines.txt")"
+fi
+
 # bash 5.1 and later take a bracketed paste whole; older bash gets one line.
 win snip "env PS1='$ ' bash --norc --noprofile"
 until_has screen '$ '
@@ -216,6 +273,23 @@ editor_tests() { # name command
     key C-y; sleep 0.3
     typ 'X'; key Escape; typ ':wq'; key Enter; sleep 0.5
     check "$name: CTRL-Y: one line of text mid-line, the cursor after it" "say date '+%Y-%m-%d %H:%M:%S %Z'X end" "$(cat "$f")"
+
+    : > "$f"
+    win "$name-r" "env PROJECT=$name $cmd -i NONE -n --cmd 'set rtp^=$ROOT' -c 'runtime plugin/ac.vim' '$f'" "$T/proj"
+    until_has screen "~"
+    key i; typ 'n = ;;sum:6*7'; until_has screen 'n = ;;sum:6*7'
+    key M-/; until_has screen 'n = 42' && ok "$name: one program runs at once, its output in place of ;;sum:6*7" || not_ok "$name: one program runs at once, its output in place of ;;sum:6*7" "$(screen | head -3)"
+    typ ', ;;whe'; until_has screen 'n = 42, ;;whe'
+    key M-/; until_has screen "n = 42, $name in proj" && ok "$name: ...in Vim's folder, with Vim's variables" || not_ok "$name: ...in Vim's folder, with Vim's variables" "$(screen | head -3)"
+    key Enter; typ ';;l'; until_has screen ';;l'
+    key M-/; until_has screen "lorem"
+    has "$name: the menu marks a program run" "run" "$(screen | grep -E '(^|[^a-z])lines ' | head -1)"
+    key C-y; until_has screen "three" && ok "$name: a program picked from the menu: its lines put in" || not_ok "$name: a program picked from the menu: its lines put in" "$(screen | head -6)"
+    key Enter; typ ';;boom'; until_has screen ';;boom'
+    key M-/
+    until_has screen "ac: boom failed (exit 3): it broke" && ok "$name: a failing program: Vim shows why" || not_ok "$name: a failing program: Vim shows why" "$(screen | tail -3)"
+    key Escape; typ ':wq'; key Enter; sleep 0.5
+    check "$name: the saved file: outputs in place, and the failed word left as typed" "n = 42, $name in proj|one|two|three|;;boom" "$(paste -sd'|' - < "$f")"
 }
 if command -v nvim > /dev/null; then
     editor_tests nvim "nvim -u NONE"
@@ -258,7 +332,33 @@ until_has screen "Duis aute irure" && ok "ac.bash: a snippet of several lines op
 key Enter; until_has screen "laborum."
 typ "\" > '$T/plain.txt'"; key Enter; until_has pane '$ ' t:plain; sleep 0.3
 check "ac.bash: the whole text goes into the line, ;;lo replaced" "$lorem" "$(cat "$T/plain.txt")"
+key C-l; until_line t:plain '$'
+typ 'echo ;;sum:6*7'; until_line t:plain '$ echo ;;sum:6*7'
+key M-/; until_line t:plain '$ echo 42' && ok "ac.bash: a program runs, its output in the line" || not_ok "ac.bash: a program runs, its output in the line" "$(cur t:plain)"
+key C-u; typ ';;boom'; until_line t:plain '$ ;;boom'
+key M-/
+until_has screen "ac: boom failed (exit 3): it broke" && ok "ac.bash: a failing program prints why" || not_ok "ac.bash: a failing program prints why" "$(screen | grep -v '^ *$' | tail -3)"
+until_line t:plain '$ ;;boom' && ok "...and the line stays as typed" || not_ok "...and the line stays as typed" "$(cur t:plain)"
+key C-u
 IN run-shell "$ROOT/ac.tmux"
+
+# --- bash in tmux with ac.bash: the popup hands that shell the key ----------
+win hand "bash --noprofile --rcfile '$T/bashrc'" "$T/proj"
+until_has screen '$ '
+check "ac.bash in tmux stores its PID in the pane option @ac-bash" "$(IN display -p -t t:hand '#{pane_pid}')" "$(IN show -pqv -t t:hand @ac-bash)"
+typ 'export PROJECT=apollo'; key Enter; key C-l; until_line t:hand '$'
+typ 'echo ;;where'; until_line t:hand '$ echo ;;where'
+key M-/
+until_line t:hand '$ echo apollo in proj' && ok "...so Alt-/ reaches that shell: the program sees its exports and its folder" || not_ok "...so Alt-/ reaches that shell: the program sees its exports and its folder" "$(cur t:hand)"
+key C-u; typ 'export TERM_THEME=s'; until_line t:hand '$ export TERM_THEME=s'
+key M-/; until_has screen "sunlit-parchment"
+screen | grep -qF "┌" && not_ok "...and its menu is fzf in the shell, not tmux's popup" "$(screen | head -4)" || ok "...and its menu is fzf in the shell, not tmux's popup"
+key Escape; until_line t:hand '$ export TERM_THEME=s'; key C-u; until_line t:hand '$'
+typ "python3 $ROOT/test/mytool.py"; key Enter; until_line t:hand 'mytool>'
+typ 'n ;;sum:2+2'; until_line t:hand 'mytool> n ;;sum:2+2'
+key M-/
+until_line t:hand 'mytool> n 4' && ok "a program started from that shell still gets ac-popup" || not_ok "a program started from that shell still gets ac-popup" "$(cur t:hand)"
+key C-d
 
 for m in "$T"/*.modeline; do [ -f "$m" ] && printf '# %s mode line during the menu: %s\n' "$(basename "$m" .modeline)" "$(cat "$m")"; done
 finish

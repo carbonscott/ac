@@ -10,11 +10,15 @@
 #   lists/NAME.tsv  a file list, one entry per line: name <TAB> colour <TAB> note
 #   lists/NAME/     a folder list, one file per entry: the file name less its
 #                   extension is the entry's name, the file holds its text,
-#                   and the first line is its note
+#                   and the first line is its note. An entry whose file is
+#                   executable is a program: ac run runs it, and what it
+#                   prints is the text. Its #! line picks the program (bash
+#                   if it has none), and its note is the first line after
+#                   the #!, less a leading #.
 # You never need to edit these by hand: ac add, ac edit, ac rm and ac rule do it.
 # Runs on bash 3.2 or later with any POSIX awk.
 
-VERSION=0.2.0
+VERSION=0.3.0
 STORE=${AC_HOME:-${XDG_CONFIG_HOME:-$HOME/.config}/ac}
 # The word being typed: after an optional opening quote, anything but
 # whitespace, quotes, = and backslash.
@@ -35,10 +39,13 @@ ac: complete the word before the cursor from your own lists
   ac complete TEXT                       matches for the word at the end of TEXT
   ac complete --menu TEXT                the same, with colour chips, for fzf
   ac add LIST WORD [#RRGGBB] [NOTE...]   add a word, or change its colour or note
-  ac add LIST NAME < FILE                set an entry's text, in a folder list
-  ac edit LIST NAME                      write an entry's text in \$EDITOR; makes
+  ac add [--run] LIST NAME < FILE        set an entry's text, in a folder list;
+                                         --run makes it a program
+  ac edit [--run] LIST NAME              write an entry's text in \$EDITOR; makes
                                          LIST a folder list if it is new
   ac show LIST NAME                      print an entry's text
+  ac run LIST NAME [ARG]                 run an entry that is a program, in this
+                                         folder, and print what it printed
   ac rm LIST NAME                        remove an entry
   ac ls [LIST]                           show the lists, or the entries in one
   ac rules                               show the rules, numbered
@@ -53,8 +60,15 @@ Store: $STORE (set AC_HOME to move it)
 complete prints one match per line: PRE NAME COLOUR NOTE, tab-separated, where
 PRE is the part of NAME already typed. A match from a trigger rule or with text
 of its own adds TRIGGER LIST TEXT, with the text's newlines as %0A, tabs as %09
-and % as %25. complete exits 0 when a rule matched (even with no matches), 1
-when none did.
+and % as %25. An entry that is a program adds two more fields: KIND, which is
+"run", and ARG, the text after a colon in the typed word (";;calc:17*23" gives
+":17*23"), or empty. complete exits 0 when a rule matched (even with no
+matches), 1 when none did.
+
+ac run gives the program ARG as \$1, an empty stdin and AC_RUN_TIMEOUT seconds
+(default 5). It prints the program's stdout less its trailing newlines. If the
+program fails, times out or prints nothing, ac run prints one line on stderr
+and exits 1.
 EOF
 }
 
@@ -125,14 +139,16 @@ rewrite() { # file awk-program
     return $rc
 }
 
-# Rows for complete: NAME <TAB> COLOUR <TAB> NOTE <TAB> TEXT, from a file list
-# (TEXT is empty: the name is the text) ...
+# Rows for complete: NAME <TAB> COLOUR <TAB> NOTE <TAB> TEXT <TAB> KIND, from
+# a file list (TEXT and KIND are empty: the name is the text) ...
 AWK_WORDS='
 BEGIN { p = ENVIRON["P"] }
 /^#/ || $1 == "" { next }
-p == "" || index($1, p) == 1 { print $1 "\t" $2 "\t" $3 "\t" }'
+p == "" || index($1, p) == 1 { print $1 "\t" $2 "\t" $3 "\t\t" }'
 # ... or from the files of a folder list. The text drops trailing blank lines
 # and is encoded to fit on one row: % as %25, tab as %09, newline as %0A.
+# X holds one character per file, 1 for a program (an executable file): its
+# KIND is "run", and its note skips a #! line and a leading #.
 AWK_TEXTS='
 function emit(   name, i, s, txt, note) {
     if (file == "") return
@@ -144,50 +160,59 @@ function emit(   name, i, s, txt, note) {
         s = L[i]; gsub(/%/, "%25", s); gsub(/\t/, "%09", s)
         txt = txt (i > 1 ? "%0A" : "") s
     }
-    note = L[1]; gsub(/\t/, " ", note)
-    print name "\t\t" note "\t" txt
+    note = L[1]
+    if (fx == "1") {
+        i = 1; while (i < nl && L[i] ~ /^#!/) i++
+        note = L[i]; if (note ~ /^#!/) note = ""; sub(/^#[ \t]?/, "", note)
+    }
+    gsub(/\t/, " ", note)
+    print name "\t\t" note "\t" txt "\t" (fx == "1" ? "run" : "")
 }
-BEGIN { p = ENVIRON["P"] }
-FNR == 1 { emit(); file = FILENAME; nl = 0 }
+BEGIN { p = ENVIRON["P"]; xs = ENVIRON["X"] }
+FNR == 1 { emit(); file = FILENAME; nl = 0; fx = substr(xs, ++k, 1) }
 { sub(/\r$/, ""); L[++nl] = $0 }
 END { emit() }'
-# Rows to output lines: PRE NAME COLOUR NOTE [TRIGGER LIST TEXT], or with
-# MENU set, PRE NAME DISPLAY [TRIGGER LIST TEXT], DISPLAY being a colour chip,
-# the name padded to the longest match, and the note.
+# Rows to output lines: PRE NAME COLOUR NOTE [TRIGGER LIST TEXT [KIND ARG]],
+# or with MENU set, PRE NAME DISPLAY [TRIGGER LIST TEXT [KIND ARG]], DISPLAY
+# being a colour chip (a program gets a yellow ▶), the name padded to the
+# longest match, and the note. ARG is the typed :ARG, the same on every line.
 AWK_FORMAT='
 function hex(s,   i, v) {
     v = 0; s = tolower(s)
     for (i = 1; i <= length(s); i++) v = v * 16 + index("0123456789abcdef", substr(s, i, 1)) - 1
     return v
 }
-BEGIN { p = ENVIRON["P"]; g = ENVIRON["G"]; l = ENVIRON["L"]; menu = ENVIRON["MENU"] + 0 }
-{ n++; w[n] = $1; c[n] = $2; t[n] = $3; x[n] = $4; if (length($1) > m) m = length($1) }
+BEGIN { p = ENVIRON["P"]; g = ENVIRON["G"]; l = ENVIRON["L"]; a = ENVIRON["A"]; menu = ENVIRON["MENU"] + 0 }
+{ n++; w[n] = $1; c[n] = $2; t[n] = $3; x[n] = $4; k[n] = $5; if (length($1) > m) m = length($1) }
 END {
     for (i = 1; i <= n; i++) {
-        extra = (g != "" || x[i] != "") ? "\t" g "\t" l "\t" x[i] : ""
+        extra = (g != "" || x[i] != "" || k[i] != "") ? "\t" g "\t" l "\t" x[i] : ""
+        if (k[i] == "run") extra = extra "\trun\t" a
         if (!menu) { print p "\t" w[i] "\t" c[i] "\t" t[i] extra; continue }
-        chip = "  "
+        chip = k[i] == "run" ? "\033[33m▶\033[0m " : "  "
         if (c[i] ~ /^#[0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f]$/)
             chip = sprintf("\033[48;2;%d;%d;%dm  \033[0m", hex(substr(c[i], 2, 2)), hex(substr(c[i], 4, 2)), hex(substr(c[i], 6, 2)))
         print p "\t" w[i] "\t" chip " " sprintf("%-" m "s", w[i]) "  \033[2m" t[i] "\033[0m" extra
     }
 }'
 
-# Print the matches in LIST for the name typed so far.
-list_matches() { # list pre trigger menu
-    local d="$STORE/lists/$1" x files
+# Print the matches in LIST for the name typed so far. With an ARG (":..."),
+# only programs match: text takes no argument.
+list_matches() { # list pre trigger menu [arg]
+    local d="$STORE/lists/$1" x files xs=''
     if [ -f "$d.tsv" ]; then
-        P=$2 awk -F'\t' "$AWK_WORDS" "$d.tsv"
+        [ -z "${5-}" ] && P=$2 awk -F'\t' "$AWK_WORDS" "$d.tsv"
     elif [ -d "$d" ]; then
         files=()
         for x in "$d/$2"*; do
-            [ -f "$x" ] || continue
+            [ -f "$x" ] && [ -s "$x" ] || continue        # awk sees no FNR == 1 in an empty file
             case ${x##*/} in .* | *'~') continue ;; esac
+            if [ -x "$x" ]; then xs=${xs}1; else [ -n "${5-}" ] && continue; xs=${xs}0; fi
             files[${#files[@]}]=$x
         done
         [ ${#files[@]} -gt 0 ] || return 0
-        P=$2 awk "$AWK_TEXTS" "${files[@]}"
-    fi | P=$2 G=$3 L=$1 MENU=$4 awk -F'\t' "$AWK_FORMAT"
+        P=$2 X=$xs awk "$AWK_TEXTS" "${files[@]}"
+    fi | P=$2 G=$3 L=$1 MENU=$4 A=${5-} awk -F'\t' "$AWK_FORMAT"
 }
 
 cmd_complete() {
@@ -196,7 +221,7 @@ cmd_complete() {
     [ "${1-}" = -- ] && shift
     [ $# -eq 1 ] || die "usage: ac complete [--menu] TEXT"
     need_store
-    local text=$1 n list ctx kind re pre trig
+    local text=$1 n list ctx kind re pre trig arg
     # A no-break space ends a word too: Claude Code's prompt is "❯" and one.
     text=${text//$'\302\240'/ }
     while IFS=$'\t' read -r n list ctx kind; do
@@ -211,17 +236,86 @@ cmd_complete() {
             [[ $text =~ $re ]] || continue
             pre=${BASH_REMATCH[${#BASH_REMATCH[@]}-1]} trig=
         fi
-        list_matches "$list" "$pre" "$trig" "$menu"
+        # In a folder list, whose names never hold a colon, the text after
+        # the first colon is an argument for a program: ;;calc:17*23.
+        arg=''
+        if [ ! -f "$STORE/lists/$list.tsv" ] && [ -d "$STORE/lists/$list" ]; then
+            case $pre in *:*) arg=:${pre#*:} pre=${pre%%:*} ;; esac
+        fi
+        list_matches "$list" "$pre" "$trig" "$menu" "$arg"
         return 0
     done < <(each_rule)
     return 1
 }
 
+# ac run LIST NAME [ARG]: run an entry that is a program, here, with ARG as
+# $1 and nothing on stdin, for AC_RUN_TIMEOUT seconds at most. Its #! line
+# picks the program; a file with none is run by bash. Prints the program's
+# stdout less its trailing newlines, as $(...) would.
+cmd_run() {
+    [ $# -ge 2 ] && [ $# -le 3 ] || die "usage: ac run LIST NAME [ARG]"
+    check_list "$1"
+    check_name "$2"
+    need_store
+    local list=$1 name=$2 f secs tmp first pid w rc last out
+    [ -d "$STORE/lists/$list" ] && [ ! -f "$STORE/lists/$list.tsv" ] ||
+        die "'$list' is not a folder list, so it holds no programs"
+    f=$(entry_file "$list" "$name") || die "'$name' is not in $list"
+    [ -x "$f" ] || die "'$name' is text, not a program: ac show $list $name prints it; ac edit --run $list $name makes it one"
+    secs=${AC_RUN_TIMEOUT:-5}
+    case $secs in '' | *[!0-9]* | 0*) die "AC_RUN_TIMEOUT is a whole number of seconds, not '$secs'" ;; esac
+    shift 2
+    tmp=$(mktemp -d "${TMPDIR:-/tmp}/ac.XXXXXX") || die "cannot make a temp folder"
+    first=''
+    IFS= read -r first < "$f"
+    # Job control puts the program and the timer in process groups of their
+    # own, so a timeout ends the program's children too. bash 3.2 reports
+    # each ended job ("Terminated") on stderr: keep that quiet until both are
+    # reaped.
+    exec 3>&2 2> /dev/null
+    set -m
+    case $first in
+        '#!'*) "$f" "$@" ;;
+        *) bash "$f" "$@" ;;
+    esac < /dev/null > "$tmp/out" 2> "$tmp/err" &
+    pid=$!
+    (sleep "$secs"; : > "$tmp/late"; kill -TERM -"$pid"; sleep 1; kill -KILL -"$pid") > /dev/null 2>&1 &
+    w=$!
+    set +m
+    wait "$pid"
+    rc=$?
+    kill -TERM -"$w"
+    wait "$w"
+    exec 2>&3 3>&-
+    if [ -e "$tmp/late" ]; then
+        rm -rf "$tmp"
+        printf 'ac: %s timed out after %s s\n' "$name" "$secs" >&2
+        return 1
+    fi
+    if [ $rc -ne 0 ]; then
+        last=$(awk 'NF { l = $0 } END { print l }' "$tmp/err")
+        rm -rf "$tmp"
+        printf 'ac: %s failed (exit %d)%s\n' "$name" "$rc" "${last:+: $last}" >&2
+        return 1
+    fi
+    out=$(cat "$tmp/out")
+    rm -rf "$tmp"
+    [ -n "$out" ] || { printf 'ac: %s printed nothing\n' "$name" >&2; return 1; }
+    printf '%s\n' "$out"
+}
+
 cmd_add() {
-    [ $# -ge 2 ] || die "usage: ac add LIST WORD [#RRGGBB] [NOTE...], or ac add LIST NAME < FILE"
+    local run=0
+    [ "${1-}" = --run ] && { run=1; shift; }
+    [ $# -ge 2 ] || die "usage: ac add LIST WORD [#RRGGBB] [NOTE...], or ac add [--run] LIST NAME < FILE"
     local list=$1 word=$2 colour='' setc=0 setn=0
     shift 2
     check_list "$list"
+    if [ $run -eq 1 ]; then
+        [ -f "$STORE/lists/$list.tsv" ] && die "'$list' is a file list, one word per line; a program goes in a folder list"
+        RUN_BIT=1 add_text "$list" "$word" "$@"
+        return
+    fi
     if [ -d "$STORE/lists/$list" ] && [ ! -f "$STORE/lists/$list.tsv" ]; then
         add_text "$list" "$word" "$@"
         return
@@ -276,15 +370,23 @@ add_text() { # list name [extra args]
     tmp=$(mktemp "${TMPDIR:-/tmp}/ac.XXXXXX") || die "cannot make a temp file"
     cat > "$tmp"
     if ! grep -q '[^[:space:]]' "$tmp"; then rm -f "$tmp"; die "no text on stdin"; fi
+    local fresh=0                       # ac add --run can start a folder list
+    if [ ! -d "$STORE/lists/$list" ]; then mkdir -p "$STORE/lists/$list" || die "cannot create $STORE/lists/$list"; fresh=1; fi
     f=$(entry_file "$list" "$name") || { f="$STORE/lists/$list/$name.txt"; new=1; }
     cat "$tmp" > "$f" || { rm -f "$tmp"; die "cannot write $f"; }
     rm -f "$tmp"
-    if [ $new -eq 1 ]; then say "added $name to $list"; else say "updated $name in $list"; fi
+    local as=''
+    if [ "${RUN_BIT-}" = 1 ]; then chmod +x "$f" || die "cannot make $f executable"; as=', as a program'; fi
+    if [ $new -eq 1 ]; then say "added $name to $list$as"; else say "updated $name in $list$as"; fi
+    [ $fresh -eq 1 ] && no_rule_hint "$list"
+    return 0
 }
 
 cmd_edit() {
-    [ $# -eq 2 ] || die "usage: ac edit LIST NAME"
-    local list=$1 name=$2 d f new=0 fresh=0
+    local run=0
+    [ "${1-}" = --run ] && { run=1; shift; }
+    [ $# -eq 2 ] || die "usage: ac edit [--run] LIST NAME"
+    local list=$1 name=$2 d f new=0 fresh=0 as=''
     check_list "$list"
     check_name "$name"
     need_store
@@ -299,7 +401,8 @@ cmd_edit() {
         if [ $new -eq 1 ]; then say "nothing saved: the text was empty"; else say "removed $name from $list: the text was empty"; fi
         return 0
     fi
-    if [ $new -eq 1 ]; then say "added $name to $list"; else say "saved $name in $list"; fi
+    if [ $run -eq 1 ]; then chmod +x "$f" || die "cannot make $f executable"; as=', as a program'; fi
+    if [ $new -eq 1 ]; then say "added $name to $list$as"; else say "saved $name in $list$as"; fi
     [ $fresh -eq 1 ] && no_rule_hint "$list"
     return 0
 }
@@ -363,8 +466,8 @@ cmd_ls() {
     check_list "$1"
     local f="$STORE/lists/$1.tsv"
     if [ ! -f "$f" ] && [ -d "$STORE/lists/$1" ]; then
-        list_matches "$1" '' '' 0 | awk -F'\t' '{ n++; w[n] = $2; t[n] = $4; if (length($2) > a) a = length($2) }
-            END { if (a < 4) a = 4; printf "%-" a "s  %s\n", "NAME", "NOTE"; for (i = 1; i <= n; i++) printf "%-" a "s  %s\n", w[i], t[i] }'
+        list_matches "$1" '' '' 0 | awk -F'\t' '{ n++; w[n] = $2; t[n] = $4; k[n] = ($8 == "run" ? "run" : "text"); if (length($2) > a) a = length($2) }
+            END { if (a < 4) a = 4; printf "%-" a "s  %-4s  %s\n", "NAME", "KIND", "NOTE"; for (i = 1; i <= n; i++) printf "%-" a "s  %-4s  %s\n", w[i], k[i], t[i] }'
         return 0
     fi
     [ -f "$f" ] || die "there is no list '$1'"
@@ -472,6 +575,7 @@ case ${1-} in
     add) shift; cmd_add "$@" ;;
     edit) shift; cmd_edit "$@" ;;
     show) shift; cmd_show "$@" ;;
+    run) shift; cmd_run "$@" ;;
     rm) shift; cmd_rm "$@" ;;
     ls) shift; cmd_ls "$@" ;;
     rules) cmd_rules ;;

@@ -1,13 +1,15 @@
 # ac
 
 Autocomplete from your own lists, at the cursor, in any terminal app: single
-words, or whole texts of many lines.
+words, whole texts of many lines, or what a small program of yours prints.
 
 Press **Alt-/** after `TERM_THEME=` and a menu of your themes opens under the
 word. Pick one and the rest of the word is typed in for you. Type `;;` and
 press Alt-/, and you pick from your text snippets instead, with each one's text
 shown beside the menu; the pick replaces `;;` with the whole text, paragraphs
-and all. The same key works in bash, in Vim and Neovim, and in command-line
+and all. A snippet whose file is executable is a program: pick it, and what it
+prints goes in, so `;;now` puts in the date and time and `;;calc:17*23` puts
+in `391`. The same key works in bash, in Vim and Neovim, and in command-line
 tools that have no completion of their own, because tmux draws the menu and
 puts the pick in.
 
@@ -21,7 +23,7 @@ mytool> theme
               └──────────────────────────────────────────┘
 ```
 
-**[Mock-ups](https://carbonscott.github.io/ac/mockups/)**: [word completion](https://carbonscott.github.io/ac/mockups/anywhere-autocomplete/), [text snippets](https://carbonscott.github.io/ac/mockups/text-snippets/) · **[Proofs that it works, end to end](https://carbonscott.github.io/ac/proofs/)**
+**[Mock-ups](https://carbonscott.github.io/ac/mockups/)**: [word completion](https://carbonscott.github.io/ac/mockups/anywhere-autocomplete/), [text snippets](https://carbonscott.github.io/ac/mockups/text-snippets/), [computed snippets](https://carbonscott.github.io/ac/mockups/computed-snippets/) · **[Proofs that it works, end to end](https://carbonscott.github.io/ac/proofs/)**
 
 ## Install
 
@@ -33,7 +35,7 @@ cd ~/codes/ac
 
 The installer links `ac` and `ac-popup` into `~/.local/bin`, creates the
 store in `~/.config/ac` (`--example` fills it with a list of 44 terminal themes
-and three text snippets, so you can try it at once), adds one `run-shell` line to `~/.tmux.conf`, and
+and four snippets, one of them a program, so you can try it at once), adds one `run-shell` line to `~/.tmux.conf`, and
 links the Vim/Neovim plugin into their package folders. It is safe to rerun:
 anything already in place is reported and left alone.
 
@@ -50,11 +52,17 @@ AC_BIN_DIR=~/bin AC_TMUX_CONF=~/.config/tmux/tmux.conf AC_HOME=~/dotfiles/ac ./i
 ./install.sh --no-tmux --no-vim       # only the command and the store
 ```
 
-For bash outside tmux, add this to `~/.bashrc` (needs bash 4+):
+For bash, add this to `~/.bashrc` (needs bash 4+):
 
 ```sh
 source ~/codes/ac/shell/ac.bash
 ```
+
+Outside tmux, this gives bash the key. Inside tmux, the popup hands Alt-/ to
+this shell while it waits at its prompt, so a program you pick runs in the
+shell itself, with the variables you exported; any other program in the pane
+still gets tmux's popup. To keep tmux's popup in bash too, source it only
+outside tmux: `[ -z "$TMUX" ] && source ~/codes/ac/shell/ac.bash`.
 
 ## Use
 
@@ -104,15 +112,19 @@ entry per line, or a folder with one file per entry:
     └── text-snippets/     a folder list: one file per entry
         ├── bash-script.txt    the file name, less .txt, is the entry's name
         ├── date-stamp.txt     the file holds its text
-        └── lorem.txt          and the first line is its note
+        ├── lorem.txt          and the first line is its note
+        └── now.sh             executable: a program, whose output is the text
 ```
 
 ```
 ac add LIST WORD [#RRGGBB] [NOTE...]   add a word, or change its colour or note
-ac add LIST NAME < FILE                set an entry's text, in a folder list
-ac edit LIST NAME                      write an entry's text in $EDITOR; makes
+ac add [--run] LIST NAME < FILE        set an entry's text, in a folder list;
+                                       --run makes it a program
+ac edit [--run] LIST NAME              write an entry's text in $EDITOR; makes
                                        LIST a folder list if it is new
 ac show LIST NAME                      print an entry's text
+ac run LIST NAME [ARG]                 run an entry that is a program, here,
+                                       and print what it printed
 ac rm LIST NAME                        remove an entry
 ac ls [LIST]                           show the lists, or the entries in one
 ac rules                               show the rules, numbered
@@ -141,6 +153,38 @@ a space, a quote or `=`. Any rule can offer a folder list, so
 `ac rule add commit 'git commit -m "'` offers commit-message templates after
 that text, with no trigger to type.
 
+### Programs
+
+An entry whose file is executable is a program. Pick it, and `ac run` runs it
+and puts in what it printed, by the same rules as text: one line is typed,
+several are pasted whole or joined. Its `#!` line picks the program, and a
+file with none is run by bash. Its note in the menu is its first line after
+the `#!`, less a leading `#`. The menu marks programs with ▶, and Vim's with
+`run`; nothing runs until you pick.
+
+```sh
+ac edit --run text-snippets calc               # write it in $EDITOR; set the run bit
+ac add --run text-snippets branch < branch.sh  # or take it from a file
+chmod +x ~/.config/ac/lists/text-snippets/date-stamp.txt   # the same switch
+ac run text-snippets calc '17*23'              # what Alt-/ would put in
+```
+
+| The program gets | |
+|---|---|
+| Folder | the pane's: `#{pane_current_path}` in tmux, Vim's current folder, the shell's `$PWD` |
+| Argument | `$1`: the text after the first `:` of the word, so `;;calc:17*23` gives `17*23`. With an argument, only programs match |
+| Environment | the caller's (tmux's own for the popup, so not what you exported in the pane), plus `AC_LINE`, the text before the word, and `AC_APP`, the program in the pane |
+| Input | none: stdin is empty |
+| Time | 5 seconds, then it is stopped with its children: `set -g @ac-run-timeout 5` in tmux, `let g:ac_run_timeout = 5` in Vim, `AC_RUN_TIMEOUT` for `ac run` |
+
+Its output loses its trailing newlines, as `$(...)` does. If it exits with an
+error, runs out of time or prints nothing, nothing goes in, the word stays as
+typed, and the last line of its stderr shows in tmux's status line, in Vim, or
+above bash's prompt. In a pane running ssh, the program runs on this machine,
+not the remote one. ac runs only the files in your own store that you marked;
+what was typed reaches a program only as `$1` and `AC_LINE`, so treat both as
+data.
+
 For example, to complete host names after `ssh `:
 
 ```sh
@@ -158,7 +202,8 @@ The colour, if given, is drawn as a chip in the menu.
 `ac complete` prints one line per match, tab-separated: the prefix typed so
 far, the name, the colour, the note. A match from a trigger rule, or with text
 of its own, adds three fields: the trigger, the list, and the text with its
-newlines written `%0A`, tabs `%09` and `%` itself `%25`. It exits 0 when a rule
+newlines written `%0A`, tabs `%09` and `%` itself `%25`. A program adds two
+more: `run`, and the `:ARG` typed after its name, or nothing. It exits 0 when a rule
 matched (even if no entry did) and 1 when none did, which makes it easy to
 call from other tools.
 
@@ -172,11 +217,14 @@ symlink the files: `ac add` and `ac rm` write through symlinks.
 ```
 Alt-/ ──► tmux binding (ac.tmux)
             ├─ pane runs vim/nvim ─► key goes to the editor ─► plugin/ac.vim
-            │                                                  └─ ac complete ─► Vim's menu
+            │                                                  ├─ ac complete ─► Vim's menu
+            │                                                  └─ a program: ac run, in Vim's folder
             └─ anything else ──────► bin/ac-popup
+                                      ├─ a bash with ac.bash at its prompt: hand it the key
                                       ├─ capture-pane: the text before the cursor
                                       ├─ ac complete --menu
                                       ├─ fzf in display-popup, under the word
+                                      ├─ a program: ac run, in the pane's folder
                                       ├─ send-keys BSpace: the trigger and name typed, if replaced
                                       └─ paste-buffer: one line typed; several
                                          lines pasted whole (-p) or joined
@@ -190,7 +238,12 @@ would run as commands.
 
 The key is set with `set -g @ac-key 'M-/'` before the `run-shell` line, and
 `let g:ac_key = '<M-/>'` in Vim; keep the two the same. Vim options:
-`g:ac_command`, `g:ac_key`, `g:ac_no_mappings` (see `plugin/ac.vim`).
+`g:ac_command`, `g:ac_key`, `g:ac_no_mappings` (see `plugin/ac.vim`), and
+`g:ac_run_timeout`. `shell/ac.bash` binds Alt-/ only.
+
+`shell/ac.bash`, sourced inside tmux, adds its shell's PID to the pane option
+`@ac-bash`. The popup reads it, and hands the key on only while the terminal's
+foreground process is that shell, which is while it waits at its prompt.
 
 On macOS, Terminal and iTerm2 type `÷` for Option-/ unless the profile sends
 Option as Meta (Terminal: Settings, Profiles, Keyboard, "Use Option as Meta
@@ -204,7 +257,7 @@ key").
 | tmux | 3.2+ (`display-popup`) | 3.4, 3.6, 3.8 (macOS) | Alt-/ outside Vim |
 | fzf | | 0.67, 0.74, 0.75 | the menu when there are several matches |
 | Vim / Neovim | Vim 8.2+, Neovim 0.5+ (`autocmd ++once`) | Vim 9.1, Neovim 0.9, 0.11, 0.12 | the editor plugin |
-| bash | 4.0+ (`READLINE_LINE`) | 5.2, 5.3 | only `shell/ac.bash`, for bash outside tmux |
+| bash | 4.0+ (`READLINE_LINE`) | 5.2, 5.3 | only `shell/ac.bash` |
 
 ## Tests
 
@@ -220,7 +273,10 @@ tmux through a second tmux, so keys arrive as if typed, and checks the popup in
 a throwaway Python CLI (`test/mytool.py`) and in bash, Vim's menu in Vim and
 Neovim, Normal mode, a split pane, the bottom of the screen, and
 `shell/ac.bash` without tmux; and for snippets, the whole text pasted into
-bash, joined into one line for the Python CLI, and put in by Vim and Neovim. CI runs it all on Ubuntu, and on macOS under
+bash, joined into one line for the Python CLI, and put in by Vim and Neovim;
+and for programs, each front end running one with an argument, in its own
+folder, failing and timing out, and bash in tmux handing the key to
+`shell/ac.bash`. CI runs it all on Ubuntu, and on macOS under
 its own bash 3.2. `proof/` holds the scripts behind the
 [proof pages](https://carbonscott.github.io/ac/proofs/).
 
