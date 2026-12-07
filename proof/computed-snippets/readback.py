@@ -29,7 +29,7 @@ joined = " ".join(gitlog.split("\n")).strip()
 # The store: which entries are programs, by the file's own mode bits.
 modes = {f: bool(os.stat(os.path.join(SNIP, f)).st_mode & stat.S_IXUSR) for f in sorted(os.listdir(SNIP))}
 check("programs in text-snippets (the x bit)", "os.stat",
-      ["branch.sh", "calc.py", "log.sh", "now.sh", "slow.sh", "ts.py", "uuid.txt", "where.sh"],
+      ["branch.txt", "calc.txt", "log.txt", "now.sh", "slow.txt", "ts.txt", "uuid.txt", "where.txt"],
       [f for f, x in modes.items() if x])
 check("text entries (no x bit)", "os.stat", ["bash-script.txt", "date-stamp.txt", "lorem.txt"],
       [f for f, x in modes.items() if not x])

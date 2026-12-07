@@ -188,18 +188,18 @@ key C-l; prompt
 
 chapter "bash in tmux: the popup runs programs without the pane's exports"
 run 'export PROJECT=apollo-prod' 0.4
-typ 'echo ;;where'; line '$ echo ;;where'
-key M-/; line '$ echo no PROJECT in ~/work/apollo'; sleep 0.8
+typ "echo ';;where"; line "\$ echo ';;where"
+key M-/; line "\$ echo 'no PROJECT in ~/work/apollo"; sleep 0.8
 snap bash-popup
-typ ' > ~/where-popup.txt'; key Enter; prompt; sleep 0.5
+typ "' > ~/where-popup.txt"; key Enter; prompt; sleep 0.5
 
 chapter "Source ac.bash: now this shell takes Alt-/, and programs see its exports"
 run 'source ~/codes/ac/shell/ac.bash' 0.5
 run 'echo "this shell: $$, the pane'"'"'s @ac-bash: $(tmux show -pv @ac-bash)" | tee ~/handoff-pid.txt' 0.8
-typ 'echo ;;where'; line '$ echo ;;where'
-key M-/; line '$ echo apollo-prod in ~/work/apollo'; sleep 0.8
+typ "echo ';;where"; line "\$ echo ';;where"
+key M-/; line "\$ echo 'apollo-prod in ~/work/apollo"; sleep 0.8
 snap bash-handoff
-typ ' > ~/where-shell.txt'; key Enter; prompt; sleep 0.4
+typ "' > ~/where-shell.txt"; key Enter; prompt; sleep 0.4
 run 'cat ~/where-popup.txt ~/where-shell.txt' 1.2
 key C-l; prompt
 typ "printf '%s\\n' \";;"; line ';;'
