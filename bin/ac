@@ -14,7 +14,8 @@
 #                   executable is a program: ac run runs it, and what it
 #                   prints is the text. Its #! line picks the program (bash
 #                   if it has none), and its note is the first line after
-#                   the #!, less a leading #.
+#                   the #! (and after a "# /// script" block), less a
+#                   leading #.
 # You never need to edit these by hand: ac add, ac edit, ac rm and ac rule do it.
 # Runs on bash 3.2 or later with any POSIX awk.
 
@@ -164,6 +165,8 @@ function emit(   name, i, s, txt, note) {
     note = L[1]
     if (fx == "1") {
         i = 1; while (i < nl && L[i] ~ /^#!/) i++
+        # a block of inline metadata, as uv scripts have, is not a note
+        if (L[i] ~ /^# \/\/\/ [A-Za-z]/) { while (i < nl && L[i] !~ /^# \/\/\/[ \t]*$/) i++; if (i < nl) i++ }
         note = L[i]; if (note ~ /^#!/) note = ""; sub(/^#[ \t]?/, "", note)
     }
     gsub(/\t/, " ", note)

@@ -184,6 +184,9 @@ printf '#!/bin/sh\n# add, subtract, multiply: ;;sum:17*23\necho $(( $1 ))\n' > "
 out=$(ac add --run text-snippets sum < "$T/sum.sh"); check "ac add --run" "added sum to text-snippets, as a program" "$out"
 [ -x "$P/sum.txt" ] && ok "...sets the run bit" || not_ok "...sets the run bit"
 check "the note skips the #! line and a leading #" "add, subtract, multiply: ;;sum:17*23" "$(ac complete ';;su' | cut -f4)"
+printf '#!/usr/bin/env -S uv run --script\n# /// script\n# dependencies = ["pandas"]\n# ///\n# summary statistics: ;;stats:3,1,2\nprint(1)\n' | ac add --run text-snippets uvstats > /dev/null
+check "a uv script's note skips its /// script block" "summary statistics: ;;stats:3,1,2" "$(ac complete ';;uvst' | cut -f4)"
+ac rm text-snippets uvstats > /dev/null
 check ";;sum:17*23: PRE is the name, ARG the text after the colon" "su${TAB}sum${TAB}:17*23" "$(ac complete ';;su:17*23' | cut -f1,2,9)"
 check "...an empty ARG is still an ARG" ":" "$(ac complete ';;sum:' | cut -f9)"
 check "...and only the first colon splits" ":a:b" "$(ac complete ';;sum:a:b' | cut -f9)"
