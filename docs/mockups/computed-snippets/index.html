@@ -1,0 +1,711 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ac: computed snippets</title>
+<meta name="description" content="Mock-up: an executable entry is a small program. Alt-/ runs it in the pane's folder and puts in what it prints, in bash, Vim, the claude prompt or any CLI.">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&family=Geist+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+/* VOICE work: a design proposal, the third mock-up for ac, before anything is built
+   IDEA the same sonoran-dusk tmux window as the first two mock-ups; an entry can now be a program, and what it prints is the text
+   PICTURE a live mock terminal (bash, claude, Vim, a CLI with no paste support) beside the trace of each key press, its run step and the entry's file mode
+   COLOUR white or near-black ground, warm ink, dusk amber #e8a860 as the one accent; in the diagram amber marks what is new
+   TYPE Geist 600 + Geist, Geist Mono inside the terminal and code
+   LAYOUT title across the top; terminal two thirds, trace one third; architecture full width below; stacks below 900px */
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#12100e);--ink:light-dark(#1a1612,#efe7dc);--mute:light-dark(#5f574e,#a89c8e);--rule:light-dark(#e7e1d9,#2e2925);--panel:light-dark(#f7f3ee,#1b1815);--amber:#e8a860;--amberink:light-dark(#8a4f12,#f0b878);--amberbg:light-dark(#fcf0e2,#2a2018);--tbg:#171412;--tfg:#eadfce;--tdim:#8a7d6f;--warn:light-dark(#a3301b,#f08a74)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Geist,system-ui,sans-serif;overflow-x:clip}
+.band{padding-block:clamp(24px,3.5vw,52px);padding-inline:max(5vw,16px)}
+.wrap{max-width:1240px;margin:0 auto}
+h1{font-size:clamp(32px,4.4vw,48px);line-height:1.05;letter-spacing:-.02em;margin:0 0 14px;text-wrap:balance;font-weight:650}
+h2{font-size:24px;line-height:1.15;letter-spacing:-.01em;margin:0 0 12px;font-weight:620}
+h3{font-size:17px;margin:0 0 6px}
+p{margin:0 0 12px;max-width:70ch}
+.lede{font-size:18px;max-width:72ch}
+code,pre,.mono{font-family:'Geist Mono',ui-monospace,Menlo,monospace}
+code{font-size:.92em;overflow-wrap:anywhere}
+a{color:var(--amberink)}
+.top{border-bottom:1px solid var(--rule);padding-bottom:20px}
+.tag{display:inline-block;font-size:14px;padding:3px 10px;border-radius:99px;background:var(--panel);border:1px solid var(--rule);color:var(--mute);margin-bottom:12px}
+.ctl{display:flex;flex-wrap:wrap;gap:10px 14px;align-items:center;margin-bottom:12px}
+.ctl>span{color:var(--mute);font-size:15px}
+.seg{display:flex;flex-wrap:wrap;border:1px solid var(--rule);border-radius:10px;overflow:hidden}
+.seg label{position:relative;cursor:pointer}
+.seg input{position:absolute;opacity:0}
+.seg span{display:block;padding:10px 14px;min-height:44px;font-size:15px;border-right:1px solid var(--rule)}
+.seg label:last-child span{border-right:0}
+.seg input:checked+span{background:var(--ink);color:var(--bg)}
+.seg input:focus-visible+span{outline:2px solid var(--amber);outline-offset:-3px}
+.ex{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:4px 0 14px}
+.ex>span{color:var(--mute);font-size:15px;margin-right:4px}
+.ex button{font:14px 'Geist Mono',monospace;min-height:44px;padding:4px 12px;border-radius:8px;border:1px solid var(--rule);background:var(--bg);color:var(--ink);cursor:pointer;white-space:nowrap;text-align:left;line-height:1.25}
+.ex button small{display:block;font:13px Geist,sans-serif;color:var(--mute)}
+.ex button[aria-pressed=true]{border-color:var(--amber);background:color-mix(in srgb,var(--amber) 16%,var(--bg))}
+.stage{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,1fr);gap:24px;align-items:start}
+.term{position:relative;background:var(--tbg);color:var(--tfg);border-radius:10px;overflow:hidden;cursor:text}
+.term:focus-within{box-shadow:0 0 0 2px var(--amber)}
+.title{display:flex;gap:7px;align-items:center;padding:9px 12px;background:#221d19;font-size:13px;color:var(--tdim)}
+.title i{width:11px;height:11px;border-radius:50%;background:#3a322b}
+.scr{position:relative;font:15px/1.5 'Geist Mono',ui-monospace,Menlo,monospace;padding:10px 14px;height:calc(17*1.5em + 20px);overflow:hidden}
+.ln{white-space:pre;min-height:1.5em;overflow:hidden}
+.ln.hr{background:linear-gradient(#5a4f45,#5a4f45) center/100% 1px no-repeat}
+.cur{background:var(--tfg);color:var(--tbg)}
+.dim,.tilde{color:var(--tdim)}.amb,.ps{color:#e8a860}.no{color:#5a4f45}.err{color:#f08a74}.b{font-weight:600}
+#meas{position:absolute;visibility:hidden;white-space:pre}
+.pop{position:absolute;z-index:2;background:var(--tbg);border:1px solid #9c8f80;border-radius:2px;display:grid;grid-template-columns:30ch minmax(0,1fr);overflow:hidden}
+.pop .pl{border-right:1px solid #4a4038;overflow:hidden}
+.pop .q{padding:0 1ch;border-bottom:1px solid #4a4038;white-space:pre;overflow:hidden}
+.pop .it{display:flex;gap:1ch;white-space:nowrap;overflow:hidden}
+.pop .it::before{content:'';width:1ch;flex:none}
+.pop .it.on{background:#3a312a}.pop .it.on::before{content:'▌';color:#e8a860}
+.pop .k{flex:none;width:1ch;color:#e8a860}
+.pop .nm{flex:none;width:11ch;overflow:hidden}.pop b,.pum b{font-weight:600;color:#f0b878}
+.pop .nt{color:var(--tdim);overflow:hidden;text-overflow:ellipsis}
+.pop .pv{padding:0 1ch;white-space:pre-wrap;overflow-wrap:anywhere;overflow:hidden}
+.ph{color:#e8a860}
+.pop.narrow{grid-template-columns:minmax(0,1fr);grid-template-rows:auto minmax(0,1fr)}.pop.narrow .pl{border-right:0;border-bottom:1px solid #4a4038}
+.pum{position:absolute;z-index:2;background:#3b332c;overflow:hidden}
+.pum .it{display:flex;gap:2ch;padding:0 1ch;white-space:nowrap;overflow:hidden}
+.pum .nm{flex:none;width:11ch;overflow:hidden}.pum .kd{flex:none;width:3ch;color:#e8a860}.pum .nt{color:#a99b8b;overflow:hidden;text-overflow:ellipsis}
+.pum .it.on{background:#e8a860;color:#171412}.pum .it.on .nt,.pum .it.on .kd,.pum .it.on b{color:#3a2a1a}
+.info{position:absolute;z-index:2;background:#221d19;border:1px solid #6b5e52;padding:0 1ch;white-space:pre-wrap;overflow-wrap:anywhere;overflow:hidden}
+.sbar{display:flex;gap:1.5ch;align-items:center;font:14px/1 'Geist Mono',monospace;padding:0 8px;height:30px;background:#e8a860;color:#171412;overflow:hidden}
+.sbar button{font:inherit;color:inherit;background:none;border:0;padding:0 2px;height:30px;cursor:pointer;white-space:nowrap}
+.sbar button[aria-current=true]{font-weight:600;text-decoration:underline}
+.sbar .clock{margin-left:auto;white-space:nowrap}.sbar .smsg{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#wins{white-space:nowrap;overflow:hidden}
+#kb{position:absolute;left:0;top:0;width:1px;height:1px;opacity:0;font-size:16px;border:0;padding:0;resize:none}
+.hint{font-size:14px;color:var(--mute);margin:10px 0 8px}
+.pad{display:flex;flex-wrap:wrap;gap:8px}
+.pad button,.copy{font:500 15px Geist,sans-serif;min-height:44px;padding:0 16px;border-radius:8px;border:1px solid var(--rule);background:var(--panel);color:var(--ink);cursor:pointer}
+button:focus-visible{outline:2px solid var(--amber);outline-offset:2px}
+.trace{background:var(--panel);border:1px solid var(--rule);border-radius:10px;padding:18px 18px 8px}
+.trace ol{list-style:none;margin:0 0 6px;padding:0;counter-reset:s}
+.trace li{counter-increment:s;position:relative;padding:0 0 12px 34px;font-size:15px}
+.trace li::before{content:counter(s);position:absolute;left:0;top:1px;width:22px;height:22px;border-radius:50%;background:var(--ink);color:var(--bg);font:600 13px/22px Geist,sans-serif;text-align:center}
+.trace li.new::before{background:var(--amber);color:#171412}
+.trace li.off{opacity:.5}.trace li.off::before{background:var(--rule);color:var(--mute)}
+.trace li.warn::before{background:#c8371e;color:#fff}
+.trace strong{display:block;font-weight:600}
+.nw{display:inline-block;font:600 13px/1 Geist,sans-serif;padding:3px 7px;border-radius:99px;background:var(--amber);color:#171412;margin-left:6px;vertical-align:1px}
+.fl{font:600 14px 'Geist Mono',monospace;margin:4px 0 6px;color:var(--mute)}
+pre.files{background:var(--tbg);color:var(--tfg);border-radius:8px;padding:8px 0;margin:0 0 10px;font-size:13px;line-height:1.6;overflow-x:auto}
+pre.files span{display:block;padding:0 12px;white-space:pre}pre.files .hit{background:rgba(232,168,96,.25)}pre.files .x{color:#e8a860}pre.files .c{color:var(--tdim)}
+#note{font-size:14px;color:var(--mute);border-top:1px solid var(--rule);padding-top:10px}
+.scroll{overflow-x:auto}
+figure{margin:0}
+figcaption{font-size:15px;color:var(--mute);margin-top:10px;max-width:90ch}
+.dgm{display:block;width:100%;min-width:1000px;height:auto;font-family:Geist,system-ui,sans-serif}
+.dgm .bx{fill:var(--panel);stroke:var(--mute);stroke-width:1}
+.dgm .bx.n{fill:var(--amberbg);stroke:var(--amber);stroke-width:1.6}
+.dgm .t{font-size:14px;font-weight:600;fill:var(--ink);text-anchor:middle}
+.dgm .s{font-size:12px;fill:var(--mute);text-anchor:middle}
+.dgm .m{font-family:'Geist Mono',ui-monospace,monospace;font-size:12px;fill:var(--ink)}
+.dgm .lb{font-size:12px;fill:var(--mute)}
+.dgm .n2{fill:var(--amberink)}
+.dgm .w{fill:none;stroke:var(--mute);stroke-width:1.4}
+.dgm .w.n{stroke:var(--amber);stroke-width:1.8}
+.dgm .w.d{stroke-dasharray:5 4}
+.dgm .ah{fill:var(--mute)}.dgm .ahn{fill:var(--amber)}
+table{border-collapse:collapse;width:100%;font-size:15px}
+th,td{text-align:left;vertical-align:top;padding:9px 10px;border-bottom:1px solid var(--rule)}
+th{font-weight:600;border-bottom:1.5px solid var(--ink)}
+td:first-child{font-weight:600;white-space:nowrap}
+.two{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:28px}
+.code{position:relative;margin:0 0 18px}
+.code pre{background:var(--tbg);color:var(--tfg);border-radius:10px;padding:14px 16px;margin:0;font-size:13.5px;line-height:1.55;overflow-x:auto}
+.code .copy{position:absolute;top:8px;right:8px;min-height:34px;padding:0 12px;font-size:13px;background:#2a2420;color:#eadfce;border-color:#463c34}
+.code .c{color:var(--tdim)}.code .x{color:#e8a860}
+.cap{font-size:14px;color:var(--mute);margin:6px 0 0}
+ol.dec{padding-left:22px;margin:0}ol.dec li{margin-bottom:14px}ol.dec .rec{display:block}ol.dec .alt{display:block;color:var(--mute)}
+ul.lim{padding-left:20px;margin:0 0 8px}ul.lim li{margin-bottom:8px}
+.foot{border-top:1px solid var(--rule);color:var(--mute);font-size:14px}
+@media(max-width:900px){.stage,.two{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:600px){.scr{font-size:12.5px}.sbar>span:first-child,.sbar .clock{display:none}table{font-size:13px}th,td{padding:6px 4px}td:first-child{white-space:normal}.stack thead{display:none}.stack tr{display:grid;padding-block:10px}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:7em;text-align:start}.stack td::before{content:attr(data-l);float:inline-start;width:6.5em;margin-inline-start:-7em;white-space:normal;color:var(--mute);font-weight:400}}
+@media(prefers-reduced-motion:no-preference){.pop,.pum,.info{animation:pop .12s ease-out}@keyframes pop{from{opacity:0;transform:translateY(-3px)}}}
+</style><script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script></head>
+<body>
+<header class="band top"><div class="wrap">
+<span class="tag">Mock-up, 2026-12-06; approved with a fifth decision on 2026-12-07, then built</span>
+<h1>Snippets that run, and put in what they print</h1>
+<p class="lede"><strong>An entry whose file is executable is a small program: pick it, and ac runs it and puts in its output.</strong> <code>;;date</code> then gives the date and time, such as <code>2026-12-06 14:03:12 PST</code>, not the <code>date</code> command. The program runs in the pane's folder and takes an argument after a colon: <code>;;calc:17*23</code> gives <code>391</code>. Its output goes in by the same rules as text. That brings computed text to Vim, Python prompts, the claude prompt and any CLI, none of which runs <code>$(…)</code> for you.</p>
+</div></header>
+
+<section class="band"><div class="wrap">
+<div class="ctl"><span>The pane runs</span>
+<div class="seg" role="radiogroup" aria-label="The pane runs">
+<label><input type="radio" name="app" id="a-bash" value="bash"><span>bash</span></label>
+<label><input type="radio" name="app" id="a-claude" value="claude" checked><span>claude</span></label>
+<label><input type="radio" name="app" id="a-vim" value="vim"><span>Vim</span></label>
+<label><input type="radio" name="app" id="a-mytool" value="mytool"><span>mytool (no paste)</span></label>
+</div>
+<span>in</span>
+<div class="seg" role="radiogroup" aria-label="The pane's folder">
+<label><input type="radio" name="fold" id="f-repo" value="repo" checked><span>~/codes/ac</span></label>
+<label><input type="radio" name="fold" id="f-home" value="home"><span>~ (not a repo)</span></label>
+</div></div>
+<div class="ctl"><span>date-stamp.txt is</span>
+<div class="seg" role="radiogroup" aria-label="date-stamp.txt is">
+<label><input type="radio" name="dm" id="d-text" value="text"><span>text, as today</span></label>
+<label><input type="radio" name="dm" id="d-run" value="run" checked><span>a program (run bit set)</span></label>
+</div></div>
+<div class="ex" id="ex"><span>Try</span></div>
+<div class="stage">
+<div>
+<div class="term" id="term">
+<div class="title"><i></i><i></i><i></i><span id="ttl">tmux: main</span></div>
+<div class="scr" id="scr"></div>
+<div class="sbar" id="sbar"></div>
+<textarea id="kb" aria-label="Terminal input" autocapitalize="off" autocomplete="off" autocorrect="off" spellcheck="false"></textarea>
+</div>
+<p class="hint">Click the terminal and type, or pick an example above. Tab stands in for Alt-/. In the menu, ↑ ↓ choose, typing narrows it, Enter picks and Esc cancels. The mock runs nothing on your machine.</p>
+<div class="pad"><button id="b-tab">Complete</button><button id="b-up" aria-label="Previous match">↑</button><button id="b-dn" aria-label="Next match">↓</button><button id="b-ent">Enter</button><button id="b-esc">Esc</button><button id="b-reset">Reset</button></div>
+</div>
+<aside class="trace" aria-live="polite"><h2>What that key press did</h2><ol id="trace"></ol>
+<p class="fl">lists/text-snippets/, the entry picked highlighted</p><pre class="files" id="files"></pre>
+<p id="note"></p></aside>
+</div>
+</div></section>
+
+<section class="band"><div class="wrap">
+<h2>Architecture: one new step between the pick and the insert</h2>
+<p>Everything up to the pick works as it does today. The new step asks one question of the picked entry's file, whether its run bit is set. If it is, <code>ac run</code> starts the file as a program and hands what it printed to the insert step that text already uses.</p>
+<figure>
+<div class="scroll">
+<svg class="dgm" viewBox="0 0 1120 452" role="img" aria-label="Alt-/ reaches ac complete through tmux and ac-popup, the Vim plugin, or ac.bash. After the menu, if the picked entry's file is executable, ac run starts it in the pane's folder and its output goes to the same insert step as text; a failure shows a message and types nothing.">
+<defs>
+<marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerUnits="userSpaceOnUse" markerWidth="9" markerHeight="9" orient="auto"><path class="ah" d="M0 0L10 5L0 10z"/></marker>
+<marker id="ahn" viewBox="0 0 10 10" refX="9" refY="5" markerUnits="userSpaceOnUse" markerWidth="10" markerHeight="10" orient="auto"><path class="ahn" d="M0 0L10 5L0 10z"/></marker>
+</defs>
+<rect class="bx" x="16" y="150" width="96" height="56" rx="10"/>
+<text class="t" x="64" y="175">Alt-/</text><text class="s" x="64" y="194">one key</text>
+<path class="w" d="M112 178H131V91H147" marker-end="url(#ah)"/>
+<path class="w" d="M112 178H147" marker-end="url(#ah)"/>
+<path class="w" d="M112 178H131V265H147" marker-end="url(#ah)"/>
+<rect class="bx" x="150" y="64" width="180" height="54" rx="8"/><text class="t" x="240" y="87">tmux, then ac-popup</text><text class="s" x="240" y="106">bash, claude, any CLI</text>
+<rect class="bx" x="150" y="151" width="180" height="54" rx="8"/><text class="t" x="240" y="174">Vim plugin</text><text class="s" x="240" y="193">Vim and Neovim</text>
+<rect class="bx" x="150" y="238" width="180" height="54" rx="8"/><text class="t" x="240" y="261">shell/ac.bash</text><text class="s" x="240" y="280">bash outside tmux</text>
+<path class="w" d="M330 91H355V178H377" marker-end="url(#ah)"/>
+<path class="w" d="M330 178H377" marker-end="url(#ah)"/>
+<path class="w" d="M330 265H355V178H377" marker-end="url(#ah)"/>
+<text class="lb" x="364" y="64">the text before</text><text class="lb" x="364" y="79">the cursor</text>
+<rect class="bx" x="380" y="118" width="180" height="120" rx="8"/>
+<text class="t" x="470" y="142">ac complete</text>
+<text class="s" x="470" y="163">;; is a trigger rule</text>
+<text class="s" x="470" y="181">entries by name</text>
+<text class="s n2" x="470" y="205">splits NAME:ARG</text>
+<text class="s n2" x="470" y="223">reads each run bit</text>
+<rect class="bx" x="380" y="300" width="180" height="140" rx="8"/>
+<text class="t" x="470" y="323">~/.config/ac</text>
+<text class="m" x="396" y="347">lists/text-snippets/</text>
+<text class="m" x="404" y="368">rw-  lorem.txt</text>
+<text class="m n2" x="404" y="388">rwx  calc.py</text>
+<text class="m n2" x="404" y="408">rwx  log.sh</text>
+<text class="m" x="404" y="428">rw-  bash-script.txt</text>
+<path class="w" d="M470 298V242" marker-end="url(#ah)"/><text class="lb" x="478" y="276">reads</text>
+<path class="w" d="M560 178H613" marker-end="url(#ah)"/><text class="lb" x="587" y="170" text-anchor="middle">matches</text>
+<rect class="bx" x="616" y="138" width="160" height="80" rx="8"/>
+<text class="t" x="696" y="161">menu</text>
+<text class="s" x="696" y="180">fzf, or Vim's own</text>
+<text class="s n2" x="696" y="200">preview: the program</text>
+<path class="w d" d="M530 118V100H870V129" marker-end="url(#ah)"/><text class="lb" x="696" y="92" text-anchor="middle">one match: no menu</text>
+<path class="w" d="M776 178H821" marker-end="url(#ah)"/><text class="lb" x="799" y="170" text-anchor="middle">pick</text>
+<path class="bx n" d="M870 132L916 178L870 224L824 178Z"/>
+<text class="t" x="870" y="183">run bit?</text>
+<path class="w" d="M916 178H975" marker-end="url(#ah)"/><text class="lb" x="946" y="170" text-anchor="middle">no: text</text>
+<rect class="bx" x="978" y="122" width="132" height="112" rx="8"/>
+<text class="t" x="1044" y="146">put in</text>
+<text class="s" x="1044" y="167">one line: typed</text>
+<text class="s" x="1044" y="185">more: pasted whole</text>
+<text class="s" x="1044" y="203">or joined</text>
+<text class="s" x="1044" y="221">Vim: as lines</text>
+<path class="w n" d="M870 224V293" marker-end="url(#ahn)"/><text class="lb n2" x="878" y="262">yes: run</text>
+<rect class="bx n" x="800" y="296" width="140" height="104" rx="8"/>
+<text class="t" x="870" y="319">ac run</text>
+<text class="m" x="870" y="339" text-anchor="middle">LIST NAME ARG</text>
+<text class="s n2" x="870" y="359">5 s limit</text>
+<text class="s n2" x="870" y="377">trims end newlines</text>
+<rect class="bx n" x="590" y="306" width="170" height="84" rx="8" stroke-dasharray="5 3"/>
+<text class="t" x="675" y="329">the entry's program</text>
+<text class="m" x="675" y="350" text-anchor="middle">python3 calc.py 17*23</text>
+<text class="s" x="675" y="370">in the pane's folder</text>
+<path class="w n" d="M800 330H763" marker-end="url(#ahn)"/><text class="lb n2" x="781" y="323" text-anchor="middle">starts</text>
+<path class="w n" d="M760 366H797" marker-end="url(#ahn)"/><text class="lb n2" x="779" y="384" text-anchor="middle">stdout</text>
+<path class="w n" d="M940 320H1044V237" marker-end="url(#ahn)"/><text class="lb n2" x="950" y="312">output</text>
+<path class="w n" d="M940 384H977" marker-end="url(#ahn)"/><text class="lb" x="958" y="376" text-anchor="middle">fails</text>
+<rect class="bx n" x="980" y="360" width="130" height="64" rx="8"/>
+<text class="t" x="1045" y="384">a message</text>
+<text class="s" x="1045" y="404">nothing typed</text>
+<rect class="bx n" x="16" y="316" width="22" height="14" rx="3"/><text class="lb" x="46" y="328">new in this design</text>
+<rect class="bx" x="16" y="340" width="22" height="14" rx="3"/><text class="lb" x="46" y="352">as ac works today</text>
+</svg>
+</div>
+<figcaption>Alt-/ goes the way it does today until the pick. If the picked entry's file has its run bit, <code>ac run</code> starts it in the pane's folder, waits up to 5 s, and passes what it printed to the insert step that text uses. In Vim and in <code>ac.bash</code> the front end calls <code>ac run</code> itself, with Vim's folder or the shell's <code>$PWD</code>.</figcaption>
+</figure>
+</div></section>
+
+<section class="band"><div class="wrap">
+<h2>What the program gets, and what happens to its output</h2>
+<div class="scroll"><table class="stack"><thead><tr><th>Part</th><th>What ac gives it</th><th>For example</th></tr></thead><tbody>
+<tr><td>Folder</td><td>The pane's folder: <code>#{pane_current_path}</code> in tmux, <code>getcwd()</code> in Vim, <code>$PWD</code> in <code>ac.bash</code>.</td><td><code>;;branch</code> answers for the repo you are in.</td></tr>
+<tr><td>Program</td><td>The file's <code>#!</code> line. With none, bash runs it.</td><td><code>date-stamp.txt</code> stays one line of bash.</td></tr>
+<tr><td>Argument</td><td><code>$1</code>: the text after the first <code>:</code> of the word. Names never hold a colon, so the split is safe.</td><td><code>;;calc:17*23</code> runs <code>calc.py '17*23'</code>.</td></tr>
+<tr><td>Environment</td><td>tmux's own (or Vim's, or the shell's), plus <code>AC_LINE</code>, the text before the trigger, and <code>AC_APP</code>, the program in the pane.</td><td><code>AC_APP=claude</code></td></tr>
+<tr><td>Input</td><td>None: stdin is empty.</td><td>A program that reads stdin cannot hang the key.</td></tr>
+<tr><td>Time</td><td>5 s, then it is killed. Set it with <code>@ac-run-timeout</code> or <code>g:ac_run_timeout</code>.</td><td><code>;;calc:9^9^9</code></td></tr>
+<tr><td>Output</td><td>stdout, less its trailing newlines, as <code>$(…)</code> does. Then the rules for text: one line is typed; several are pasted whole or joined into one.</td><td><code>;;log</code> pastes three commits into the claude prompt, and joins them for mytool.</td></tr>
+<tr><td>Failure</td><td>Exit not 0, a timeout, or no output: nothing is typed and the typed word stays. The last line of stderr shows in tmux's status line, or Vim's message line.</td><td><code>ac: ts failed (exit 1): ValueError: …</code></td></tr>
+</tbody></table></div>
+<p class="cap" style="margin-top:10px">ac runs only files in your own store that you marked to run. Text from the screen reaches a program only as <code>$1</code> and <code>AC_LINE</code>, so a program should treat both as data; the sample <code>calc.py</code> lets only digits and operators through to <code>eval</code>.</p>
+</div></section>
+
+<section class="band"><div class="wrap two">
+<div>
+<h2>One bit makes an entry run</h2>
+<p>A run entry sits in a folder list beside text entries and is offered by the same rules. The file's run bit is the only switch. Its <code>#!</code> line picks the program. Its note in the menu is its first line after the <code>#!</code>, less a leading <code>#</code>.</p>
+<div class="code"><pre>~/.config/ac/lists/text-snippets/
+-rw-r--r--  bash-script.txt  <span class="c">text: goes in as written</span>
+<span class="x">-rwxr-xr-x</span>  branch.sh        <span class="c">git branch --show-current</span>
+<span class="x">-rwxr-xr-x</span>  calc.py          <span class="c">#!/usr/bin/env python3</span>
+<span class="x">-rwxr-xr-x</span>  date-stamp.txt   <span class="c">no #! line: bash runs it</span>
+<span class="x">-rwxr-xr-x</span>  log.sh           <span class="c">git log --oneline -3</span>
+-rw-r--r--  lorem.txt
+<span class="x">-rwxr-xr-x</span>  ts.py            <span class="c">#!/usr/bin/env python3</span>
+<span class="x">-rwxr-xr-x</span>  uuid.sh          <span class="c">uuidgen | tr A-Z a-z</span></pre></div>
+<div class="code"><button class="copy" data-c="c1">Copy</button><pre id="c1">ac edit --run text-snippets calc     <span class="c"># write it in $EDITOR; set the run bit</span>
+ac add --run text-snippets uuid &lt; uuid.sh
+chmod +x ~/.config/ac/lists/text-snippets/date-stamp.txt
+ac run text-snippets calc '17*23'    <span class="c"># what Alt-/ would put in: 391</span>
+ac show text-snippets calc           <span class="c"># the program, as written</span>
+ac ls text-snippets                  <span class="c"># a KIND column: text or run</span></pre></div>
+<p class="cap"><code>chmod +x</code> is the same switch as <code>--run</code>, so a list kept in git or dotfiles carries it. The entries above are samples written for this page. The example store ships <code>date-stamp</code> as text and <code>now.sh</code> as a program.</p>
+</div>
+<div>
+<h2>Five choices, each with a recommendation</h2>
+<ol class="dec">
+<li><strong>What marks a run entry.</strong><span class="rec">Recommended: the file's run bit; its <code>#!</code> line picks the program, and with none, bash.</span><span class="alt">Or: a rule kind, <code>LIST:run</code>, that runs every entry of a list. Then one file could give the command under <code>;;date</code> and its output under <code>;!date</code>, but prose in that list would be run too.</span></li>
+<li><strong>The preview.</strong><span class="rec">Recommended: it shows the program, and nothing runs until you pick.</span><span class="alt">Or: it runs the program for the preview, so you see the output first. A program would then run on every arrow key, and twice in all.</span></li>
+<li><strong>Arguments.</strong><span class="rec">Recommended: <code>;;NAME:ARG</code>, one word, passed as <code>$1</code>. With an argument, only run entries match.</span><span class="alt">Or: no arguments in the first version.</span></li>
+<li><strong>A slow or stuck program.</strong><span class="rec">Recommended: kill it after 5 s and type nothing. macOS has no <code>timeout</code> command by default, so bash 3.2 would do it with a background <code>sleep</code> and <code>kill</code>.</span><span class="alt">Or: no limit. The popup is gone by then, so nothing could cancel it.</span></li>
+<li><strong>bash inside tmux.</strong><span class="rec">Recommended: when bash has sourced <code>shell/ac.bash</code>, the popup hands that shell the key while it waits at its prompt. A program then runs in the shell itself, with the variables you exported. Any other program in the pane keeps the popup.</span><span class="alt">Or: tmux's popup always answers inside tmux, and <code>ac.bash</code> only works outside it.</span></li>
+</ol>
+<h3 style="margin-top:6px">What it cannot do</h3>
+<ul class="lim">
+<li>In a pane running ssh, the program runs on your machine, not the remote one. <code>;;branch</code> then answers for the folder ssh was started in.</li>
+<li>Programs started from tmux's popup see tmux's environment, not variables you exported in the pane, such as a virtualenv or <code>AWS_PROFILE</code>. A bash that sourced <code>ac.bash</code> handles the key itself, so there they do.</li>
+<li>An argument is one word: no spaces, quotes, <code>=</code> or <code>\</code>.</li>
+</ul>
+</div>
+</div></section>
+
+<section class="band"><div class="wrap two">
+<div>
+<h2>What the build would change</h2>
+<ul class="lim">
+<li><code>bin/ac</code>: a new <code>ac run LIST NAME [ARG]</code>. <code>complete</code> splits <code>NAME:ARG</code> and adds two fields to a run entry's line, <code>run</code> and the argument. <code>ac add</code> and <code>ac edit</code> take <code>--run</code>; <code>ac ls</code> marks run entries; a note skips the <code>#!</code> line.</li>
+<li><code>bin/ac-popup</code>: for a run pick, <code>cd</code> to the pane's folder, run with the time limit, and show stderr's last line on failure. Then the insert it already has.</li>
+<li><code>autoload/ac.vim</code>: on accept, run the entry from Vim's folder and put in its lines. The info popup shows the program.</li>
+<li><code>shell/ac.bash</code>: run from <code>$PWD</code> and put the output into <code>READLINE_LINE</code>.</li>
+<li>Tests: a run entry in each app, a failure, a timeout, a folder outside a repo, and the <code>NAME:ARG</code> split. A new chapter on the proof page.</li>
+<li>Later, not in the first version: an argument with spaces, typed into a second prompt in the popup; and a filter mode, where the text before the trigger goes to the program's stdin and is replaced by its output, as Vim's <code>!</code> does.</li>
+</ul>
+</div>
+<div>
+<h2>Checked today, to ground the design</h2>
+<ul class="lim">
+<li>On today's build, <code>ac complete ';;calc:17*23'</code> matched the <code>;;</code> rule (exit 0) and no entry. The colon and <code>*</code> already pass ac's word pattern, so only the split is new.</li>
+<li>In tmux 3.4, <code>run-shell</code> ran in the session's start folder, <code>~/codes/ac</code>, while the pane had moved into <code>docs/</code>. A variable exported in the pane was empty there. So <code>ac-popup</code> must <code>cd</code> to <code>#{pane_current_path}</code> itself, and programs see tmux's environment.</li>
+<li>The sample <code>calc.py</code> and <code>ts.py</code> ran under Python 3.12. <code>17*23</code> printed <code>391</code>; <code>1/0</code> exited 1 with <code>ZeroDivisionError: division by zero</code> as stderr's last line; <code>9^9^9</code> was killed by <code>timeout 5</code> (exit 124). The mock's outputs follow these runs.</li>
+<li>An executable file with no <code>#!</code> line, started from bash, ran as a bash script. ac would start such files with bash itself, so the result does not depend on the caller.</li>
+<li>Run times on a Linux VM, measured once: 3 to 7 ms for the bash one-liners, 21 to 33 ms for the Python entries. Both are well under what a key press can feel.</li>
+</ul>
+</div>
+</div></section>
+
+<footer class="band foot"><div class="wrap">
+<p>A mock-up for <a href="https://github.com/carbonscott/ac">carbonscott/ac</a>, approved and then built; <a href="https://carbonscott.github.io/ac/proofs/">the proofs</a> show the build working. The run entries are samples written for this page; the three commits shown by <code>;;log</code> are the repository's latest. The earlier mock-ups, for word completion and text snippets, are at <a href="https://carbonscott.github.io/ac/mockups/">carbonscott.github.io/ac/mockups</a>.</p>
+</div></footer>
+
+<script>
+{
+const $=id=>document.getElementById(id);
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const ROWS=17,APPS=['bash','claude','vim','mytool'],MON=['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+const FOLD={repo:'~/codes/ac',home:'~'};
+const LOG3=['5ad45d9 Merge #3: the text-snippets proof lists its two discarded takes','eebcf69 proof: the text-snippets audit trail lists the two discarded takes',"235038e Merge #2: a single % in the proof's checks table; a test waits for the CLI's prompt"];
+const GITFAIL='fatal: not a git repository (or any of the parent directories): .git';
+const NOARG={code:1,err:'IndexError: list index out of range'};
+const p2=n=>String(n).padStart(2,'0');
+const tz=d=>{try{return new Intl.DateTimeFormat('en-US',{timeZoneName:'short'}).formatToParts(d).find(x=>x.type==='timeZoneName').value}catch(e){return'UTC'}};
+const stamp=d=>`${d.getFullYear()}-${p2(d.getMonth()+1)}-${p2(d.getDate())} ${p2(d.getHours())}:${p2(d.getMinutes())}:${p2(d.getSeconds())} ${tz(d)}`;
+const uuid=()=>crypto.randomUUID?crypto.randomUUID():'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g,c=>{const r=Math.random()*16|0;return(c==='x'?r:(r&3|8)).toString(16)});
+
+const BASH_SCRIPT=`#!/usr/bin/env bash
+# What this script does, in one line.
+set -euo pipefail
+
+main() {
+    :
+}
+
+main "$@"`;
+const LOREM=`Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do eiusmod tempor
+incididunt ut labore et dolore magna aliqua. Ut enim ad minim veniam, quis
+nostrud exercitation ullamco laboris nisi ut aliquip ex ea commodo consequat.
+
+Duis aute irure dolor in reprehenderit in voluptate velit esse cillum dolore eu
+fugiat nulla pariatur. Excepteur sint occaecat cupidatat non proident, sunt in
+culpa qui officia deserunt mollit anim id est laborum.`;
+const CALC=`#!/usr/bin/env python3
+# arithmetic, as in ;;calc:17*23
+import re, sys
+e = sys.argv[1].replace("^", "**")
+if not re.fullmatch(r"[0-9.+*/%() -]+", e):
+    sys.exit("calc: only numbers and + - * / % ^ ( )")
+print(eval(e))`;
+const TS=`#!/usr/bin/env python3
+# epoch seconds to a local date: ;;ts:1796600000
+import sys, datetime
+t = datetime.datetime.fromtimestamp(int(sys.argv[1])).astimezone()
+print(t.strftime("%Y-%m-%d %H:%M:%S %Z"))`;
+
+/* calc.py, as Python 3.12 would answer: ints are exact, / gives a float */
+const pyFloat=x=>{
+  if(Number.isNaN(x))return'nan';if(!isFinite(x))return x>0?'inf':'-inf';
+  if(x===0)return Object.is(x,-0)?'-0.0':'0.0';
+  const[m,e]=x.toExponential().split('e'),n=+e;
+  if(n<-4||n>=16)return m+'e'+(n<0?'-':'+')+p2(Math.abs(n));
+  const s=String(x);return s.includes('.')?s:s+'.0';
+};
+const PY=m=>({py:m});
+function calc(arg){
+  const e=arg.replace(/\^/g,'**');
+  if(!/^[0-9.+*\/%() -]+$/.test(e))return{code:1,err:'calc: only numbers and + - * / % ^ ( )'};
+  try{
+    const t=[];
+    for(let i=0;i<e.length;){
+      const c=e[i];
+      if(c===' '){i++;continue}
+      if(/[0-9.]/.test(c)){
+        let j=i;while(j<e.length&&/[0-9.]/.test(e[j]))j++;
+        const s=e.slice(i,j);i=j;
+        if(s==='.'||(s.match(/\./g)||[]).length>1||(/^0\d/.test(s)&&!s.includes('.')))throw PY('SyntaxError: invalid syntax');
+        t.push(s.includes('.')?{f:1,v:parseFloat(s)}:{f:0,v:BigInt(s)});continue;
+      }
+      const two=e.slice(i,i+2);
+      if(two==='**'||two==='//'){t.push(two);i+=2;continue}
+      t.push(c);i++;
+    }
+    const F=x=>x.f?x.v:Number(x.v);
+    const bin=(o,a,b)=>{
+      if(a.h||b.h)return{h:1};
+      if(o==='**'){
+        if(!a.f&&!b.f&&b.v>=0n){
+          const base=a.v<0n?-a.v:a.v;
+          if(base>1n){const d=Number(b.v)*Math.log10(Number(base));if(d>3e7)throw{to:1};if(d>4400)return{h:1}}
+          return{f:0,v:a.v**b.v};
+        }
+        if(F(a)===0&&F(b)<0)throw PY('ZeroDivisionError: 0.0 cannot be raised to a negative power');
+        const r=Math.pow(F(a),F(b));if(!isFinite(r))throw PY("OverflowError: (34, 'Numerical result out of range')");
+        return{f:1,v:r};
+      }
+      if(o==='/'){const y=F(b);if(y===0)throw PY(a.f||b.f?'ZeroDivisionError: float division by zero':'ZeroDivisionError: division by zero');return{f:1,v:F(a)/y}}
+      if(a.f||b.f){
+        const x=F(a),y=F(b);
+        if(o==='+')return{f:1,v:x+y};if(o==='-')return{f:1,v:x-y};if(o==='*')return{f:1,v:x*y};
+        if(y===0)throw PY(o==='%'?'ZeroDivisionError: float modulo':'ZeroDivisionError: float floor division by zero');
+        return o==='//'?{f:1,v:Math.floor(x/y)}:{f:1,v:x-y*Math.floor(x/y)};
+      }
+      const x=a.v,y=b.v;
+      if(o==='+')return{f:0,v:x+y};if(o==='-')return{f:0,v:x-y};if(o==='*')return{f:0,v:x*y};
+      if(y===0n)throw PY('ZeroDivisionError: integer division or modulo by zero');
+      let q=x/y,r=x%y;if(r!==0n&&((r<0n)!==(y<0n))){q-=1n;r+=y}
+      return{f:0,v:o==='//'?q:r};
+    };
+    let p=0;
+    const pk=()=>t[p];
+    const atom=()=>{const k=t[p++];if(k==='('){const v=expr();if(t[p++]!==')')throw PY('SyntaxError: invalid syntax');return v}if(k&&typeof k==='object')return k;throw PY('SyntaxError: invalid syntax')};
+    const power=()=>{const a=atom();if(pk()==='**'){p++;return bin('**',a,unary())}return a};
+    const unary=()=>{if(pk()==='-'){p++;const v=unary();return v.h?v:{f:v.f,v:-v.v}}if(pk()==='+'){p++;return unary()}return power()};
+    const term=()=>{let a=unary();while(['*','/','//','%'].includes(pk())){const o=t[p++];a=bin(o,a,unary())}return a};
+    const expr=()=>{let a=term();while(pk()==='+'||pk()==='-'){const o=t[p++];a=bin(o,a,term())}return a};
+    const r=expr();if(p!==t.length)throw PY('SyntaxError: invalid syntax');
+    const s=r.h?'':(r.f?pyFloat(r.v):r.v.toString());
+    if(r.h||(!r.f&&s.replace('-','').length>4300))return{code:1,err:'ValueError: Exceeds the limit (4300 digits) for integer string conversion; use sys.set_int_max_str_digits() to increase the limit'};
+    return{code:0,out:s};
+  }catch(x){
+    if(x&&x.py)return{code:1,err:x.py};
+    return{timeout:1};
+  }
+}
+function ts(a){
+  const s=a.trim();
+  if(!/^[-+]?\d+$/.test(s))return{code:1,err:`ValueError: invalid literal for int() with base 10: '${a}'`};
+  const d=new Date(Number(s)*1000);
+  if(isNaN(d.getTime()))return{code:1,err:'OverflowError: timestamp out of range for platform time_t'};
+  return{code:0,out:stamp(d)};
+}
+
+let app='claude',folder='repo',dmode='run',menu=null,flash=null,flashT=0,picked=null,S,cw=9,lh=22.5;
+const E=[
+  {n:'bash-script',f:'bash-script.txt',text:BASH_SCRIPT},
+  {n:'branch',f:'branch.sh',src:'git branch --show-current',ms:6,run:(a,c)=>c.repo?{code:0,out:'main'}:{code:128,err:GITFAIL}},
+  {n:'calc',f:'calc.py',src:CALC,ms:33,run:a=>a===null?NOARG:calc(a)},
+  {n:'date-stamp',f:'date-stamp.txt',src:"date '+%Y-%m-%d %H:%M:%S %Z'",text:"date '+%Y-%m-%d %H:%M:%S %Z'",ms:3,toggle:1,run:()=>({code:0,out:stamp(new Date())})},
+  {n:'log',f:'log.sh',src:'git log --oneline -3',ms:6,run:(a,c)=>c.repo?{code:0,out:LOG3.join('\n')}:{code:128,err:GITFAIL}},
+  {n:'lorem',f:'lorem.txt',text:LOREM},
+  {n:'ts',f:'ts.py',src:TS,ms:21,run:a=>a===null?NOARG:ts(a)},
+  {n:'uuid',f:'uuid.sh',src:'uuidgen | tr A-Z a-z',ms:7,run:()=>({code:0,out:uuid()})}
+];
+const isRun=e=>e.toggle?dmode==='run':!!e.run;
+const bang=e=>/^#!/.test(e.src||'');
+const prog=e=>{const m=(e.src||'').match(/^#!(?:\S*\/env\s+)?(?:\S*\/)?(\S+)/);return m?m[1]:'bash'};
+const note=e=>{if(!isRun(e))return e.text.split('\n')[0];const l=e.src.split('\n').find(x=>!/^#!/.test(x))||'';return l.replace(/^#\s?/,'')};
+const shq=s=>/^[\w.,:\/@%+-]+$/.test(s)?s:`'${s.replace(/'/g,`'\\''`)}'`;
+const pyrepr=s=>{const q=s.includes("'")&&!s.includes('"')?'"':"'";return q+s.replace(/\\/g,'\\\\').replace(q==="'"?/'/g:/"/g,'\\'+q).replace(/\t/g,'\\t')+q};
+const tail=(s,n)=>s.length>n?'…'+s.slice(-(n-1)):s;
+const C=s=>`<code>${esc(s)}</code>`;
+
+function init(){
+  S={bash:{hist:[[['ps','~/codes/ac$ '],['','ac run text-snippets calc 2^10']],[['','1024']]],buf:''},
+     claude:{hist:[],buf:''},vim:{buf:'Release notes\n\nBuilt '},mytool:{hist:[],buf:''}};
+  menu=null;flash=null;picked=null;
+}
+function lookup(line){
+  const m=line.match(/["']?([^\s"'=\\]*)$/),word=m?m[1]:'';
+  if(!word.startsWith(';;'))return null;
+  const rest=word.slice(2),ci=rest.indexOf(':');
+  const name=ci<0?rest:rest.slice(0,ci),arg=ci<0?null:rest.slice(ci+1);
+  let items=E.filter(e=>e.n.startsWith(name));
+  if(arg!==null)items=items.filter(isRun);
+  return{word,name,arg,items,gone:word.length};
+}
+const curLine=()=>S[app].buf.split('\n').pop();
+
+/* the screen: logical lines, wrapped to the pane's width */
+function lines(){
+  const st=S[app],L=[];
+  const inp=(pr,buf,cont)=>{const ps=buf.split('\n');ps.forEach((t,i)=>L.push({segs:[i?['',cont]:pr,['',t]],cur:i===ps.length-1}))};
+  if(app==='vim'){const ps=st.buf.split('\n');ps.forEach((t,i)=>L.push({g:String(i+1).padStart(3)+' ',segs:[['',t]],cur:i===ps.length-1}));return L}
+  st.hist.forEach(s=>L.push({segs:s}));
+  if(app==='bash')inp(['ps',FOLD[folder]+'$ '],st.buf,'');
+  else if(app==='mytool')inp(['ps','mytool> '],st.buf,'');
+  else{L.push({segs:[]});L.push({hr:1});inp(['amb','> '],st.buf,'  ');L.push({hr:1});L.push({segs:[['dim','  ? for shortcuts']]})}
+  return L;
+}
+function wrap(L,cols){
+  const R=[];let cr=0,cc=0;
+  for(const ln of L){
+    if(ln.hr){R.push({cls:'hr',h:''});continue}
+    const g=ln.g||'',gw=g.length,w=Math.max(8,cols-gw),ch=[];
+    for(const[c,t]of ln.segs)for(const x of t)ch.push([c,x]);
+    if(ln.cur)ch.push(['cur',' ']);
+    const n=Math.max(1,Math.ceil(ch.length/w));
+    for(let r=0;r<n;r++){
+      const part=ch.slice(r*w,(r+1)*w);
+      let h=g?`<span class="no">${r?' '.repeat(gw):g}</span>`:'';
+      for(let i=0;i<part.length;){let j=i;while(j<part.length&&part[j][0]===part[i][0])j++;const s=esc(part.slice(i,j).map(x=>x[1]).join(''));h+=part[i][0]?`<span class="${part[i][0]}">${s}</span>`:s;i=j}
+      const ci=part.findIndex(x=>x[0]==='cur');
+      if(ci>=0){cr=R.length;cc=gw+ci}
+      R.push({h});
+    }
+  }
+  return{R,cr,cc};
+}
+function draw(){
+  const scr=$('scr'),cols=Math.max(24,Math.floor((scr.clientWidth-28)/cw));
+  const{R,cr,cc}=wrap(lines(),cols);
+  let vis,off;
+  if(app==='vim'){
+    off=Math.max(0,R.length-(ROWS-1));vis=R.slice(off);
+    while(vis.length<ROWS-1)vis.push({h:'<span class="tilde">~</span>'});
+    vis.push({h:flash?`<span class="err">${esc(flash)}</span>`:'<span class="b">-- INSERT --</span>'});
+  }else{off=Math.max(0,R.length-ROWS);vis=R.slice(off)}
+  scr.innerHTML=vis.map(r=>`<div class="ln${r.cls?' '+r.cls:''}">${r.h}</div>`).join('')+popup(cr-off,cc,cols)+'<span id="meas" aria-hidden="true">0000000000</span>';
+  drawBar();
+}
+const list=()=>{if(!menu)return[];const q=menu.q.toLowerCase();return menu.L.items.filter(e=>{const s=(e.n+' '+note(e)).toLowerCase();let i=0;for(const c of s){if(c===q[i])i++}return i>=q.length})};
+const hl=(n,q)=>q&&n.startsWith(q)?`<b>${esc(q)}</b>${esc(n.slice(q.length))}`:esc(n);
+function pv(e,arg){
+  if(!e)return'';
+  if(!isRun(e))return esc(e.text);
+  return`<span class="ph">runs with ${esc(prog(e))} in ${esc(FOLD[folder])}${arg!==null?', $1 = '+esc(arg):''}
+puts in what it prints, once picked</span>
+
+${esc(e.src)}`;
+}
+const px=(x,y,w,h)=>`left:${14+x*cw}px;top:${10+y*lh}px;width:${w*cw+2}px;height:${h*lh+2}px`;
+function popup(row,col,cols){
+  if(!menu)return'';
+  const it=list();menu.sel=Math.min(menu.sel,Math.max(0,it.length-1));
+  const start=Math.max(0,menu.sel-7),shown=it.slice(start,start+8),sel=it[menu.sel],arg=menu.L.arg;
+  if(app==='vim'){
+    const n=Math.max(1,shown.length),W=Math.min(40,cols-4);
+    let x=Math.max(4,Math.min(col-menu.L.gone,cols-W)),y=row+1;if(y+n>ROWS-1)y=Math.max(0,row-n);
+    const items=shown.map((e,i)=>`<div class="it${start+i===menu.sel?' on':''}"><span class="nm">${esc(e.n)}</span><span class="kd">${isRun(e)?'run':''}</span><span class="nt">${esc(note(e))}</span></div>`).join('')||'<div class="it"><span class="nt">no match</span></div>';
+    let info='';
+    if(sel){
+      const right=cols-(x+W)>=26;
+      const iw=right?Math.min(44,cols-(x+W)-1):W,ix=right?x+W+1:x,iy=right?y:y+n,ih=Math.max(2,Math.min(right?12:ROWS-1-iy,isRun(sel)?12:10));
+      info=`<div class="info" style="${px(ix,iy,iw,ih)}">${pv(sel,arg)}</div>`;
+    }
+    return`<div class="pum" style="${px(x,y,W,n)}">${items}</div>`+info;
+  }
+  const wide=cols>=66,W=wide?Math.min(cols,84):Math.min(cols,48);
+  const n=Math.max(1,shown.length),H=wide?Math.max(n+2,13):n+2+7;
+  const x=Math.max(0,Math.min(col-menu.L.gone,cols-W));
+  let y=row+1;if(y+H>ROWS&&row>=H)y=row-H;if(y+H>ROWS)y=Math.max(0,ROWS-H);
+  const items=shown.map((e,i)=>`<div class="it${start+i===menu.sel?' on':''}"><span class="k">${isRun(e)?'▶':''}</span><span class="nm">${hl(e.n,menu.q)}</span><span class="nt">${esc(note(e))}</span></div>`).join('')||'<div class="it"><span class="nt">no match</span></div>';
+  return`<div class="pop${wide?'':' narrow'}" style="${px(x,y,W,H)}"><div class="pl"><div class="q">&gt; ${esc(menu.q)}<span class="cur"> </span></div>${items}</div><div class="pv">${pv(sel,arg)}</div></div>`;
+}
+function drawBar(){
+  const d=new Date();
+  $('sbar').innerHTML=flash&&app!=='vim'?`<span class="smsg">${esc(flash)}</span>`:
+    `<span>[main]</span><span id="wins">${APPS.map((a,i)=>`<button data-a="${a}"${a===app?' aria-current="true"':''}>${i}:${a}${a===app?'*':''}</button>`).join(' ')}</span><span class="clock">${p2(d.getHours())}:${p2(d.getMinutes())} ${d.getDate()} ${MON[d.getMonth()]}</span>`;
+  $('ttl').textContent=`tmux: main · ${app} · ${FOLD[folder]}`;
+}
+function say(m){flash=m;clearTimeout(flashT);flashT=setTimeout(()=>{flash=null;draw()},5000)}
+
+/* the trace */
+function trace(steps){
+  $('trace').innerHTML=steps.map(s=>`<li class="${s.cls||''}"><strong>${s.t}${/new/.test(s.cls||'')?'<span class="nw">new</span>':''}</strong>${s.d||''}</li>`).join('');
+  $('files').innerHTML='<span class="c">mode        file</span>'+E.map(e=>`<span class="${picked===e?'hit':''}">${isRun(e)?'<span class="x" style="display:inline;padding:0">-rwxr-xr-x</span>':'-rw-r--r--'}  ${esc(e.f)}</span>`).join('');
+  const e=picked;
+  $('note').innerHTML=!e?'The x bits are the whole switch. <code>ac edit --run</code> sets one, and so does <code>chmod +x</code>.':
+    isRun(e)?(bang(e)?`${C(e.f)} starts with ${C(e.src.split('\n')[0])}, so ac runs it with ${esc(prog(e))}.`:`${C(e.f)} has no <code>#!</code> line, so ac runs it with bash.`)+(e.toggle?' Clear its run bit and it is text again, as today.':''):
+    `${C(e.f)} is not executable, so its text goes in as written${bang({src:e.text})?', <code>#!</code> line and all':''}.`;
+}
+function route(){
+  const l=curLine(),b=l?C(tail(l,36)):'an empty line';
+  return app==='vim'?{t:'Alt-/ reaches Vim',d:`tmux passes the key on, and the plugin sends the text before the cursor, ${b}, to <code>ac complete</code>.`}
+    :{t:`Alt-/ in ${app}: tmux runs ac-popup`,d:`It reads the cursor's row, ${b}, and asks <code>ac complete</code>.`};
+}
+function parse(L){
+  const nm=L.name?C(L.name):'any name';
+  return L.arg!==null?{t:`Trigger ;;, name ${nm}, argument ${C(L.arg)}`,d:'The text after the first colon is the argument, passed as <code>$1</code>.',cls:'new'}
+    :{t:`Trigger ;;, name ${nm}`,d:'The rule <code>text-snippets:trigger ;;</code> matched.'};
+}
+function complete(){
+  if(menu)return;
+  flash=null;picked=null;
+  const L=lookup(curLine()),steps=[route()];
+  if(!L){steps.push({t:'No rule matched',d:'<code>ac complete</code> exits 1, and nothing is typed. Try <code>;;</code> and the start of a name.',cls:'warn'});say('ac: nothing to complete here');trace(steps);draw();return}
+  steps.push(parse(L));
+  if(!L.items.length){steps.push({t:'No entry matches',d:L.arg!==null?`With an argument only run entries are offered, and none starts with ${C(L.name)}.`:`No entry starts with ${C(L.name)}.`,cls:'warn'});say('ac: no match');trace(steps);draw();return}
+  const e=L.items[0];
+  if(L.items.length===1&&(isRun(e)||!e.text.includes('\n'))){
+    steps.push({t:`One match: ${C(e.n)}, ${isRun(e)?'a run entry':'one line of text'}`,d:isRun(e)?'Its file is executable, so it runs at once, with no menu.':'It goes in at once, with no menu.'});
+    finish(L,e,steps);return;
+  }
+  steps.push({t:`${L.items.length} matches: the menu opens`,d:app==='vim'?" Vim's own menu marks run entries <code>run</code>; the info popup shows the program. Nothing runs until you pick.":' ▶ marks run entries. The preview shows the program; nothing runs until you pick.'});
+  menu={L,q:app==='vim'?'':L.name,sel:0,steps};
+  trace(steps);draw();
+}
+function finish(L,e,steps){
+  picked=e;
+  if(isRun(e)){
+    const r=e.run(L.arg,{repo:folder==='repo'});
+    const cmd=`ac run text-snippets ${e.n}${L.arg!==null?' '+shq(L.arg):''}`;
+    const where=`In ${C(FOLD[folder])}, ${app==='vim'?"Vim's folder":"the pane's folder"}, with ${esc(prog(e))}${bang(e)?' from its <code>#!</code> line':', as the file has no <code>#!</code> line'}.`;
+    if(r.timeout){steps.push({t:`Ran ${C(cmd)}`,d:`${where} Still running at 5 s, so it was killed.`,cls:'warn new'});fail(L,e,'timed out after 5 s',steps)}
+    else if(r.code){steps.push({t:`Ran ${C(cmd)}`,d:`${where} It exited ${r.code} after about ${e.ms} ms; stderr ended ${C(r.err)}`,cls:'warn new'});fail(L,e,`failed (exit ${r.code}): ${r.err}`,steps)}
+    else{const k=r.out.split('\n').length;steps.push({t:`Ran ${C(cmd)}`,d:`${where} Exit 0 after about ${e.ms} ms; it printed ${k>1?k+' lines':C(r.out)}.`,cls:'new'});put(L,r.out,steps)}
+  }else{
+    steps.push({t:'A text entry: nothing runs',d:`${C(e.f)} is <code>-rw-r--r--</code>, so its text goes in as written.`,cls:'off'});
+    put(L,e.text,steps);
+  }
+  trace(steps);draw();
+}
+function put(L,text,steps){
+  const st=S[app],k=text.split('\n').length;
+  st.buf=st.buf.slice(0,st.buf.length-L.gone);
+  let t,d;
+  if(app==='vim'){t=k>1?`The plugin put in ${k} lines`:'The plugin put it in';d=`In place of ${C(L.word)}.`;st.buf+=text}
+  else if(k===1){t='One line: typed';d=`${L.gone} Backspaces removed ${C(L.word)}, then ${C(tail(text,40))} was typed.`;st.buf+=text}
+  else if(app==='mytool'){t=`${k} lines, joined into one`;d='mytool reads lines with <code>input()</code> and takes no paste, so a newline would send half the text. The lines were joined with spaces.';st.buf+=text.split('\n').map(s=>s.trim()).filter(Boolean).join(' ')}
+  else{t=`${k} lines, pasted whole`;d=`${app==='bash'?'bash 5.2':'claude'} is on <code>@ac-paste-apps</code>, so <code>paste-buffer -p</code> put them in as one block. Nothing is sent until Enter.`;st.buf+=text}
+  steps.push({t,d});
+}
+function fail(L,e,m,steps){
+  const msg=`ac: ${e.n} ${m}`;
+  steps.push({t:'Nothing typed',d:`${app==='vim'?'Vim shows':'tmux shows'} ${C(msg)}${app==='vim'?'':' in the status line'}. ${C(L.word)} stays as typed, to fix and try again.`,cls:'warn'});
+  say(msg);
+}
+function accept(){
+  const it=list(),e=it[menu.sel],{L,steps}=menu;
+  menu=null;
+  if(!e){steps.push({t:'No pick',cls:'off'});trace(steps);draw();return}
+  steps.push({t:`Picked ${C(e.n)}`,d:isRun(e)?'A run entry: its file is executable.':'A text entry.'});
+  finish(L,e,steps);
+}
+function cancel(){const steps=menu.steps;menu=null;steps.push({t:'Esc: nothing typed',d:'The menu closed; the text stays as typed.',cls:'off'});trace(steps);draw()}
+function mv(d){const n=list().length;if(n)menu.sel=(menu.sel+d+n)%n;draw()}
+function typeMenu(c){
+  if(app==='vim'){
+    const st=S.vim;st.buf=c===null?st.buf.slice(0,-1):st.buf+c;
+    const L=lookup(curLine());
+    if(L&&L.items.length){menu.L=L;menu.sel=0}else menu=null;
+  }else{menu.q=c===null?menu.q.slice(0,-1):menu.q+c;menu.sel=0}
+  draw();
+}
+function enter(){
+  const st=S[app];flash=null;
+  if(app==='vim'){st.buf+='\n';draw();return}
+  const ls=st.buf.split('\n');
+  if(app==='bash'){ls.forEach((t,i)=>st.hist.push([i?['','']:['ps',FOLD[folder]+'$ '],['',t]]));if(ls.length===1&&/^echo /.test(st.buf))st.hist.push([['',st.buf.slice(5).replace(/^(["'])(.*)\1$/,'$2')]])}
+  else if(app==='mytool'){st.hist.push([['ps','mytool> '],['',st.buf]]);st.hist.push([['','mytool received: '+pyrepr(st.buf)]])}
+  else{ls.forEach((t,i)=>st.hist.push([['dim',i?'  ':'> '],['',t]]));st.hist.push([['dim','  (the mock sends nothing)']])}
+  st.hist=st.hist.slice(-40);st.buf='';draw();
+}
+function typeCh(c){S[app].buf+=c;draw()}
+function bs(){S[app].buf=S[app].buf.slice(0,-1);draw()}
+function setApp(a){app=a;menu=null;flash=null;$('a-'+a).checked=true;draw()}
+
+const EX=[[';;date','stamp: ;;date','runs at once'],[';;calc:17*23','total ;;calc:17*23','an argument'],[';;','see ;;','the menu'],[';;log','notes for: ;;log','several lines'],[';;branch','on ;;branch',"the pane's folder"],[';;ts:abc','when ;;ts:abc','a failure'],[';;calc:9^9^9',';;calc:9^9^9','a timeout']];
+$('ex').insertAdjacentHTML('beforeend',EX.map((x,i)=>`<button data-i="${i}" aria-pressed="false">${esc(x[0])}<small>${esc(x[2])}</small></button>`).join(''));
+$('ex').addEventListener('click',ev=>{
+  const b=ev.target.closest('button');if(!b)return;
+  const x=EX[+b.dataset.i];
+  for(const o of $('ex').querySelectorAll('button'))o.setAttribute('aria-pressed',String(o===b));
+  menu=null;const st=S[app];
+  if(app==='vim'){const ls=st.buf.split('\n');ls[ls.length-1]=x[1];st.buf=ls.join('\n')}else st.buf=x[1];
+  complete();
+});
+const kb=$('kb');
+$('term').addEventListener('click',ev=>{const b=ev.target.closest('#sbar button');if(b){setApp(b.dataset.a);return}kb.focus({preventScroll:true})});
+kb.addEventListener('keydown',ev=>{
+  const k=ev.key;
+  if(k==='Tab'||(ev.altKey&&(ev.code==='Slash'||k==='/'||k==='÷'))){ev.preventDefault();complete();return}
+  if(menu){
+    if(k==='ArrowDown'||(ev.ctrlKey&&k==='n')){ev.preventDefault();mv(1)}
+    else if(k==='ArrowUp'||(ev.ctrlKey&&k==='p')){ev.preventDefault();mv(-1)}
+    else if(k==='Enter'){ev.preventDefault();accept()}
+    else if(k==='Escape'){ev.preventDefault();cancel()}
+    else if(k==='Backspace'){ev.preventDefault();typeMenu(null)}
+    return;
+  }
+  if(k==='Enter'){ev.preventDefault();enter()}
+  else if(k==='Backspace'){ev.preventDefault();bs()}
+});
+kb.addEventListener('input',()=>{const v=kb.value;kb.value='';for(const c of v){if(c==='\n')continue;if(menu)typeMenu(c);else typeCh(c)}});
+$('b-tab').onclick=()=>complete();
+$('b-up').onclick=()=>{if(menu)mv(-1)};
+$('b-dn').onclick=()=>{if(menu)mv(1)};
+$('b-ent').onclick=()=>{if(menu)accept();else enter()};
+$('b-esc').onclick=()=>{if(menu)cancel()};
+$('b-reset').onclick=()=>{init();trace([{t:'Reset',d:'Every pane is back to its first state. Pick an example, or type <code>;;</code> and press Complete.',cls:'off'}]);draw()};
+for(const r of document.querySelectorAll('input[name=app]'))r.addEventListener('change',()=>setApp(r.value));
+for(const r of document.querySelectorAll('input[name=fold]'))r.addEventListener('change',()=>{folder=r.value;menu=null;draw()});
+for(const r of document.querySelectorAll('input[name=dm]'))r.addEventListener('change',()=>{dmode=r.value;menu=null;trace([{t:`date-stamp.txt is now ${dmode==='run'?'a program':'text'}`,d:dmode==='run'?'Its run bit is set: <code>;;date</code> puts in the date and time.':'Its run bit is clear: <code>;;date</code> puts in the command, as today.',cls:dmode==='run'?'new':''}]);draw()});
+for(const b of document.querySelectorAll('.copy'))b.addEventListener('click',()=>{const t=$(b.dataset.c).textContent;navigator.clipboard.writeText(t).then(()=>{b.textContent='Copied';setTimeout(()=>b.textContent='Copy',1500)},()=>{b.textContent='Select and copy';setTimeout(()=>b.textContent='Copy',2000)})});
+function measure(){const m=$('meas');if(m&&m.getBoundingClientRect().width){cw=m.getBoundingClientRect().width/10}lh=parseFloat(getComputedStyle($('scr')).lineHeight)||lh}
+const ro=new ResizeObserver(()=>{measure();draw()});
+init();
+S.claude.buf='Draft release notes from these commits: ;;log';
+draw();measure();complete();
+ro.observe($('scr'));
+if(document.fonts)document.fonts.ready.then(()=>{measure();draw()});
+setInterval(()=>{if(!flash)drawBar()},30000);
+}
+</script>
+</body></html>
